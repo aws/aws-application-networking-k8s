@@ -83,8 +83,8 @@ func Test_SynthesizeUnusedDeleteWithLock_ReChecksUnderLock(t *testing.T) {
 
 			var rw sync.RWMutex
 			scanned := svcExportTg("arn-a", "a")
-			mockTGManager.EXPECT().List(ctx).DoAndReturn(
-				func(context.Context) ([]tgListOutput, error) {
+			mockTGManager.EXPECT().ListInVpc(ctx, "vpc-id").DoAndReturn(
+				func(context.Context, string) ([]tgListOutput, error) {
 					assert.True(t, rw.TryLock(), "scan must not hold the GC lock")
 					rw.Unlock()
 					return []tgListOutput{scanned}, nil
@@ -333,12 +333,14 @@ func (w *gcWorld) attach(arn string) {
 	w.tgs[arn].inUse = true
 }
 
-func (w *gcWorld) List(context.Context) ([]tgListOutput, error) {
+func (w *gcWorld) ListInVpc(_ context.Context, vpcId string) ([]tgListOutput, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	var out []tgListOutput
 	for _, tg := range w.tgs {
-		out = append(out, tg.out)
+		if aws.ToString(tg.out.tgSummary.VpcIdentifier) == vpcId {
+			out = append(out, tg.out)
+		}
 	}
 	return out, nil
 }
