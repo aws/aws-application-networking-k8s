@@ -168,6 +168,13 @@ For larger, functional changes, run e2e tests:
 make e2e-test
 ```
 
+### Commits, pull requests and issues
+
+* **Commit messages and PR titles:** use a short prefix that describes the kind of change, followed by a concise summary, for example `fix: skip ReferenceGrant warnings when RBAC is missing`. Commonly used prefixes are `feat`, `fix`, `docs`, `ci`, `test` and `chore`.
+* **Pull requests:** fill in the sections of the [pull request template](https://github.com/aws/aws-application-networking-k8s/blob/main/.github/PULL_REQUEST_TEMPLATE.md), including the testing done. Keep each PR focused on a single change.
+* **Linking issues:** reference the issue in the PR description with a closing keyword such as `Fixes #123`. GitHub then closes the issue automatically when the PR is merged. Use `Related to #123` when the PR does not fully resolve the issue.
+* **Opening issues:** use the bug report or feature request template. For significant work, open an issue to discuss it before sending a PR.
+
 ## Make Docker Image
 
 ```
