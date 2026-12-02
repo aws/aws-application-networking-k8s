@@ -194,7 +194,7 @@ func TestTgGcScanDoesNotBlockDeploys(t *testing.T) {
 	scanStarted := make(chan struct{})
 	finishScan := make(chan struct{})
 	mockTGManager := lattice.NewMockTargetGroupManager(c)
-	mockTGManager.EXPECT().List(gomock.Any()).Do(func(context.Context) {
+	mockTGManager.EXPECT().ListInVpc(gomock.Any(), gomock.Any()).Do(func(context.Context, string) {
 		close(scanStarted)
 		<-finishScan
 	}).Return(nil, nil)
