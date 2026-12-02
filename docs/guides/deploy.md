@@ -172,6 +172,7 @@ eksctl create iamserviceaccount \
     --cluster=${EKS_CLUSTER_NAME} \
     --namespace=aws-application-networking-system \
     --name=gateway-api-controller \
+    --role-name=VPCLatticeControllerIAMRole \
     --attach-policy-arn=$VPCLatticeControllerIAMPolicyArn \
     --override-existing-serviceaccounts \
     --region $AWS_REGION \
