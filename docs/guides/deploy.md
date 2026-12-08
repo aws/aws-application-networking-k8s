@@ -14,6 +14,13 @@ Install these tools before proceeding:
 4. `eksctl` – [the CLI for Amazon EKS](https://docs.aws.amazon.com/eks/latest/userguide/setting-up.html),
 5. `jq` – [CLI to manipulate JSON files](https://jqlang.github.io/jq/).
 
+!!! Note "Other AWS partitions"
+    The controller supports every AWS partition where VPC Lattice is available. It resolves the VPC Lattice endpoint from the region. In partitions other than `aws`, some steps in this guide need changes:
+
+    * `public.ecr.aws` and `raw.githubusercontent.com` may not be reachable. Mirror the controller image and Helm chart to a registry you can reach, set `image.repository` (Helm) or edit the image in the manifest (kubectl), and replace the `ecr-public` login with a login to that registry. Download the policy file and manifests this guide fetches from `raw.githubusercontent.com`, and the Gateway API CRDs, ahead of time.
+    * Use the IAM policy for your partition instead of `recommended-inline-policy.json`. The policy files are named `recommended-inline-policy-<partition>.json` in `files/controller-installation`.
+    * Confirm that EKS Pod Identity is available in your partition. If it is not, use IAM roles for service accounts.
+
 ### Setup
 
 Set your AWS Region and Cluster Name as environment variables. See the [Amazon VPC Lattice FAQs](https://aws.amazon.com/vpc/lattice/faqs/) for a list of supported regions.

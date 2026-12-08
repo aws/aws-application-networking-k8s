@@ -99,11 +99,11 @@ func NewCloud(log gwlog.Logger, cfg CloudConfig, metricsRegisterer prometheus.Re
 		awsCfg.APIOptions = append(awsCfg.APIOptions, metricsCollector.APIOptions()...)
 	}
 
-	lattice := services.NewDefaultLattice(awsCfg, cfg.AccountId, cfg.Region)
+	lattice := services.NewDefaultLattice(awsCfg, cfg.AccountId)
 	var tagging services.Tagging
 
 	if cfg.TaggingServiceAPIDisabled {
-		tagging = services.NewLatticeTagging(awsCfg, cfg.AccountId, cfg.Region, cfg.VpcId)
+		tagging = services.NewLatticeTagging(awsCfg, cfg.AccountId, cfg.VpcId)
 	} else {
 		tagging = services.NewDefaultTagging(awsCfg)
 	}
