@@ -177,12 +177,20 @@ func (t *latticeServiceModelBuildTask) buildLatticeService(ctx context.Context) 
 			if parentRef.Namespace != nil {
 				parentNamespace = string(*parentRef.Namespace)
 			}
+			// Skipping a parent on a read error would drop its SN association on deploy.
 			err := t.client.Get(ctx, client.ObjectKey{Name: string(parentRef.Name), Namespace: parentNamespace}, gw)
-			if err != nil {
-				t.log.Infof(ctx, "Ignoring route %s because failed to get gateway %s: %v", t.route.Name(), gw.Spec.GatewayClassName, err)
+			if apierrors.IsNotFound(err) {
+				t.log.Infof(ctx, "Ignoring route %s because gateway %s was not found", t.route.Name(), parentRef.Name)
 				continue
 			}
-			if k8s.IsControlledByLatticeGatewayController(ctx, t.client, gw) {
+			if err != nil {
+				return nil, err
+			}
+			controlled, err := k8s.IsControlledByLatticeGatewayController(ctx, t.client, gw)
+			if err != nil {
+				return nil, err
+			}
+			if controlled {
 				serviceNetworkSet[string(parentRef.Name)] = struct{}{}
 			} else {
 				t.log.Infof(ctx, "Ignoring route %s because gateway %s is not managed by lattice gateway controller", t.route.Name(), gw.Name)
@@ -235,6 +243,19 @@ func (t *latticeServiceModelBuildTask) buildLatticeService(ctx context.Context) 
 		return nil, err
 	}
 	spec.ServiceNameOverride = serviceNameOverride
+
+	// idle-timeout-seconds is an optional tuning annotation. On an invalid value, warn and leave it
+	// unset rather than failing the build: failing would abort the whole model (including target
+	// reconciliation), risking stale targets / 503s during pod churn for a non-routing setting.
+	idleTimeoutSeconds, err := k8s.GetIdleTimeoutSecondsWithValidation(t.route.K8sObject())
+	if err != nil {
+		t.log.Warnf(ctx, "Ignoring invalid idle-timeout-seconds annotation on route %s/%s: %v",
+			t.route.Namespace(), t.route.Name(), err)
+	} else {
+		spec.IdleTimeoutSeconds = idleTimeoutSeconds
+	}
+
+	spec.DnsEndpointDisabled = k8s.IsDnsEndpointDisabled(t.route.K8sObject())
 
 	svc, err := model.NewLatticeService(t.stack, spec)
 	if err != nil {

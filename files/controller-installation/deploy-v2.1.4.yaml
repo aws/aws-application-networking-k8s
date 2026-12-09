@@ -1853,7 +1853,7 @@ spec:
           value: ""
         - name: RECONCILE_DEFAULT_RESYNC_SECONDS
           value: ""
-        image: public.ecr.aws/aws-application-networking-k8s/aws-gateway-controller:v2.1.1
+        image: public.ecr.aws/aws-application-networking-k8s/aws-gateway-controller:v2.1.4
         livenessProbe:
           httpGet:
             path: /healthz

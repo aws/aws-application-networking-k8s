@@ -19,6 +19,8 @@ const (
 	RouteEventReasonFailedDeployModel  = "FailedDeployModel"
 	RouteEventReasonRetryReconcile     = "Retry-Reconcile"
 
+	RouteEventReasonCrossNamespaceRefNotPermitted = "CrossNamespaceRefNotPermitted"
+
 	// Service events
 	ServiceEventReasonFailedAddFinalizer = "FailedAddFinalizer"
 	ServiceEventReasonFailedBuildModel   = "FailedBuildModel"
@@ -29,8 +31,14 @@ const (
 	ServiceExportEventReasonFailedBuildModel   = "FailedBuildModel"
 	ServiceExportEventReasonFailedDeployModel  = "FailedDeployModel"
 
+	// VpcAssociationPolicy events
+	VpcAssociationPolicyEventReasonPrivateDnsMismatch = "PrivateDnsMismatch"
+
 	// ServiceImport events
 	ServiceImportEventReasonFailedAddFinalizer = "FailedAddFinalizer"
 	ServiceImportEventReasonFailedBuildModel   = "FailedBuildModel"
 	ServiceImportEventReasonFailedDeployModel  = "FailedDeployModel"
+
+	// IAMAuthPolicy events
+	IAMAuthPolicyEventReasonSkippedCleanup = "SkippedCleanup"
 )

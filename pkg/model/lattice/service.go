@@ -21,6 +21,8 @@ type ServiceSpec struct {
 	AdditionalTags      services.Tags `json:"additionaltags,omitempty"`
 	AllowTakeoverFrom   string        `json:"allowtakeoverfrom,omitempty"`
 	ServiceNameOverride string        `json:"servicenameoverride,omitempty"`
+	IdleTimeoutSeconds  *int32        `json:"idletimeoutseconds,omitempty"`
+	DnsEndpointDisabled bool          `json:"dnsendpointdisabled,omitempty"`
 }
 
 type ServiceStatus struct {

@@ -107,6 +107,7 @@ func Test_CreateTargetGroup_TGNotExist_Active(t *testing.T) {
 		expectedTags["Project"] = "TGManager"
 
 		mockTagging.EXPECT().FindResourcesByTags(ctx, gomock.Any(), gomock.Any()).Return(nil, nil)
+		mockLattice.EXPECT().ListTargetGroupsAsList(ctx, gomock.Any()).Return(nil, nil) // tag index miss is confirmed in VPC Lattice
 		mockLattice.EXPECT().CreateTargetGroup(ctx, gomock.Any()).DoAndReturn(
 			func(ctx context.Context, input *vpclattice.CreateTargetGroupInput, arg3 ...interface{}) (*vpclattice.CreateTargetGroupOutput, error) {
 				assert.Equal(t, aws.Int32(tgSpec.Port), input.Config.Port)
@@ -174,6 +175,8 @@ func Test_CreateTargetGroup_TGFailed_Active(t *testing.T) {
 
 	mockTagging.EXPECT().FindResourcesByTags(ctx, gomock.Any(), gomock.Any()).Return([]string{arn}, nil)
 	mockLattice.EXPECT().GetTargetGroup(ctx, gomock.Any()).Return(&tgOutput, nil)
+	// the only indexed target group failed to create, so the miss is confirmed in VPC Lattice
+	mockLattice.EXPECT().ListTargetGroupsAsList(ctx, gomock.Any()).Return(nil, nil)
 
 	mockLattice.EXPECT().CreateTargetGroup(ctx, gomock.Any()).Return(tgCreateOutput, nil)
 	tgManager := NewTargetGroupManager(gwlog.FallbackLogger, cloud, nil)
@@ -429,6 +432,7 @@ func Test_CreateTargetGroup_NewTG_RetryStatus(t *testing.T) {
 			}
 
 			mockTagging.EXPECT().FindResourcesByTags(ctx, gomock.Any(), gomock.Any()).Return(nil, nil)
+			mockLattice.EXPECT().ListTargetGroupsAsList(ctx, gomock.Any()).Return(nil, nil) // tag index miss is confirmed in VPC Lattice
 			mockLattice.EXPECT().CreateTargetGroup(ctx, gomock.Any()).Return(tgCreateOutput, nil)
 
 			tgManager := NewTargetGroupManager(gwlog.FallbackLogger, cloud, nil)
@@ -467,6 +471,7 @@ func Test_Lattice_API_Errors(t *testing.T) {
 
 	// create error
 	mockTagging.EXPECT().FindResourcesByTags(ctx, gomock.Any(), gomock.Any()).Return(nil, nil)
+	mockLattice.EXPECT().ListTargetGroupsAsList(ctx, gomock.Any()).Return(nil, nil) // tag index miss is confirmed in VPC Lattice
 	mockLattice.EXPECT().CreateTargetGroup(ctx, gomock.Any()).Return(nil, errors.New("test"))
 
 	tgManager = NewTargetGroupManager(gwlog.FallbackLogger, cloud, nil)
@@ -629,6 +634,7 @@ func Test_DeleteTG_NothingToDelete(t *testing.T) {
 	}
 
 	mockTagging.EXPECT().FindResourcesByTags(ctx, gomock.Any(), gomock.Any()).Return(nil, nil)
+	mockLattice.EXPECT().ListTargetGroupsAsList(ctx, gomock.Any()).Return(nil, nil) // tag index miss is confirmed in VPC Lattice
 
 	tgManager := NewTargetGroupManager(gwlog.FallbackLogger, cloud, nil)
 	err := tgManager.Delete(ctx, &tgDeleteInput)
@@ -875,6 +881,46 @@ func Test_ListTG_NoTG(t *testing.T) {
 
 	assert.Nil(t, err)
 	assert.Equal(t, tgList, expectTgList)
+}
+
+func Test_ListTGInVpc(t *testing.T) {
+	tg := types.TargetGroupSummary{
+		Arn:           aws.String("arn:tg-1"),
+		Id:            aws.String("tg-1"),
+		Name:          aws.String("tg-1"),
+		VpcIdentifier: aws.String("vpc-a"),
+		Type:          types.TargetGroupTypeIp,
+	}
+	tags := mocks.Tags{"k": "v"}
+
+	c := gomock.NewController(t)
+	defer c.Finish()
+	ctx := context.TODO()
+	mockLattice := mocks.NewMockLattice(c)
+	mockTagging := mocks.NewMockTagging(c)
+	cloud := pkg_aws.NewDefaultCloudWithTagging(mockLattice, mockTagging, TestCloudConfig)
+	tgManager := NewTargetGroupManager(gwlog.FallbackLogger, cloud, nil)
+
+	// ListInVpc asks VPC Lattice for the VPC's TGs only
+	mockLattice.EXPECT().ListTargetGroupsAsList(ctx, &vpclattice.ListTargetGroupsInput{
+		VpcIdentifier: aws.String("vpc-a"),
+	}).Return([]types.TargetGroupSummary{tg}, nil)
+	mockTagging.EXPECT().GetTagsForArns(ctx, []string{"arn:tg-1"}).
+		Return(map[string]mocks.Tags{"arn:tg-1": tags}, nil)
+
+	tgList, err := tgManager.ListInVpc(ctx, "vpc-a")
+	assert.Nil(t, err)
+	assert.Equal(t, []tgListOutput{{tgSummary: tg, tags: tags}}, tgList)
+
+	// List is still account-wide
+	mockLattice.EXPECT().ListTargetGroupsAsList(ctx, &vpclattice.ListTargetGroupsInput{}).
+		Return([]types.TargetGroupSummary{tg}, nil)
+	mockTagging.EXPECT().GetTagsForArns(ctx, []string{"arn:tg-1"}).
+		Return(map[string]mocks.Tags{"arn:tg-1": tags}, nil)
+
+	tgList, err = tgManager.List(ctx)
+	assert.Nil(t, err)
+	assert.Equal(t, []tgListOutput{{tgSummary: tg, tags: tags}}, tgList)
 }
 
 func Test_defaultTargetGroupManager_getDefaultHealthCheckConfig(t *testing.T) {
@@ -1803,4 +1849,54 @@ func Test_ResolveRuleTgIds_KeepsResolvedExternalTargetGroupId(t *testing.T) {
 
 	assert.Equal(t, "tg-0df85aff983932f06", stackRule.Spec.Action.TargetGroups[0].LatticeTgId)
 	assert.Empty(t, stackRule.Spec.Action.TargetGroups[0].StackTargetGroupId)
+}
+
+func Test_GetTG(t *testing.T) {
+	c := gomock.NewController(t)
+	defer c.Finish()
+	ctx := context.TODO()
+	mockLattice := mocks.NewMockLattice(c)
+	cloud := pkg_aws.NewDefaultCloudWithTagging(mockLattice, mocks.NewMockTagging(c), TestCloudConfig)
+	tgManager := NewTargetGroupManager(gwlog.FallbackLogger, cloud, nil)
+
+	mockLattice.EXPECT().GetTargetGroup(ctx, &vpclattice.GetTargetGroupInput{TargetGroupIdentifier: aws.String("arn-1")}).
+		Return(&vpclattice.GetTargetGroupOutput{
+			Arn:         aws.String("arn-1"),
+			Id:          aws.String("tg-1"),
+			Name:        aws.String("tg-name"),
+			Type:        types.TargetGroupTypeIp,
+			Status:      types.TargetGroupStatusActive,
+			ServiceArns: []string{"svc-arn"},
+			Config: &types.TargetGroupConfig{
+				Port:          aws.Int32(80),
+				Protocol:      types.TargetGroupProtocolHttp,
+				IpAddressType: types.IpAddressTypeIpv4,
+				VpcIdentifier: aws.String("vpc-1"),
+			},
+		}, nil)
+	got, err := tgManager.Get(ctx, "arn-1")
+	assert.Nil(t, err)
+	assert.Equal(t, &types.TargetGroupSummary{
+		Arn:           aws.String("arn-1"),
+		Id:            aws.String("tg-1"),
+		Name:          aws.String("tg-name"),
+		Type:          types.TargetGroupTypeIp,
+		Status:        types.TargetGroupStatusActive,
+		ServiceArns:   []string{"svc-arn"},
+		Port:          aws.Int32(80),
+		Protocol:      types.TargetGroupProtocolHttp,
+		IpAddressType: types.IpAddressTypeIpv4,
+		VpcIdentifier: aws.String("vpc-1"),
+	}, got)
+
+	// a target group that no longer exists is not an error
+	mockLattice.EXPECT().GetTargetGroup(ctx, gomock.Any()).
+		Return(nil, &types.ResourceNotFoundException{Message: aws.String("gone")})
+	got, err = tgManager.Get(ctx, "arn-2")
+	assert.Nil(t, err)
+	assert.Nil(t, got)
+
+	mockLattice.EXPECT().GetTargetGroup(ctx, gomock.Any()).Return(nil, errors.New("throttled"))
+	_, err = tgManager.Get(ctx, "arn-3")
+	assert.ErrorContains(t, err, "throttled")
 }

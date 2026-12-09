@@ -20,6 +20,9 @@ import (
 	"context"
 	stderrors "errors"
 	"fmt"
+	"sort"
+	"strings"
+	"sync"
 	"time"
 
 	"sigs.k8s.io/controller-runtime/pkg/controller"
@@ -74,6 +77,11 @@ type routeReconciler struct {
 	stackDeployer    deploy.StackDeployer
 	stackMarshaller  deploy.StackMarshaller
 	cloud            aws.Cloud
+	// lastCrossNamespaceWarning records, per route (kind/namespace/name), the last
+	// cross-namespace warning message emitted, so the Warning event is only re-emitted
+	// when the set of unpermitted references changes. This avoids exhausting the route's
+	// client-go event budget, which is shared across all Warning reasons on that object.
+	lastCrossNamespaceWarning *sync.Map
 }
 
 const (
@@ -102,6 +110,19 @@ func RegisterAllRouteControllers(
 
 	certDiscovery := services.NewCertificateDiscovery(cloud.ACM())
 
+	referenceGrantServed, err := k8s.IsGVKSupported(mgr, gwv1.GroupVersion.String(), "ReferenceGrant")
+	if err != nil {
+		return err
+	}
+	if referenceGrantServed {
+		if err := checkReferenceGrantAccess(context.TODO(), mgr.GetAPIReader()); err != nil {
+			return err
+		}
+	} else {
+		log.Infof(context.TODO(), "ReferenceGrant %s CRD is not served, so cross-namespace backendRefs are blocked", gwv1.GroupVersion.String())
+	}
+	gateway.SetReferenceGrantServed(referenceGrantServed)
+
 	for _, routeInfo := range routeInfos {
 		brTgBuilder := gateway.NewBackendRefTargetGroupBuilder(log, mgrClient)
 		reconciler := routeReconciler{
@@ -115,12 +136,15 @@ func RegisterAllRouteControllers(
 			stackDeployer:    deploy.NewLatticeServiceStackDeploy(log, cloud, mgrClient),
 			stackMarshaller:  deploy.NewDefaultStackMarshaller(),
 			cloud:            cloud,
+
+			lastCrossNamespaceWarning: &sync.Map{},
 		}
 
 		svcImportEventHandler := eventhandlers.NewServiceImportEventHandler(log, mgrClient)
+		rgEventHandler := eventhandlers.NewReferenceGrantEventHandler(log, mgrClient)
 
 		builder := ctrl.NewControllerManagedBy(mgr).
-			For(routeInfo.gatewayApiType, builder.WithPredicates(predicate.Or(predicates.NewRouteChangedPredicate(), predicates.AdditionalTagsAnnotationChangedPredicate, predicates.AllowTakeoverFromAnnotationChangedPredicate))).
+			For(routeInfo.gatewayApiType, builder.WithPredicates(predicate.Or(predicates.NewRouteChangedPredicate(), predicates.AdditionalTagsAnnotationChangedPredicate, predicates.AllowTakeoverFromAnnotationChangedPredicate, predicates.IdleTimeoutSecondsAnnotationChangedPredicate, predicates.DnsEndpointAnnotationChangedPredicate))).
 			Watches(&gwv1.Gateway{}, gwEventHandler).
 			Watches(&corev1.Service{}, svcEventHandler.MapToRoute(routeInfo.routeType)).
 			Watches(&anv1alpha1.ServiceImport{}, svcImportEventHandler.MapToRoute(routeInfo.routeType)).
@@ -128,6 +152,10 @@ func RegisterAllRouteControllers(
 			WithOptions(controller.Options{
 				MaxConcurrentReconciles: config.RouteMaxConcurrentReconciles,
 			})
+
+		if referenceGrantServed {
+			builder.Watches(&gwv1.ReferenceGrant{}, rgEventHandler.MapToRoute(routeInfo.routeType))
+		}
 
 		if ok, err := k8s.IsGVKSupported(mgr, anv1alpha1.GroupVersion.String(), anv1alpha1.TargetGroupPolicyKind); ok {
 			builder.Watches(&anv1alpha1.TargetGroupPolicy{}, svcEventHandler.MapToRoute(routeInfo.routeType))
@@ -156,6 +184,17 @@ func RegisterAllRouteControllers(
 	return nil
 }
 
+// checkReferenceGrantAccess fails startup when ReferenceGrants can't be listed: blocking every
+// cross-namespace backendRef would break valid grants, and allowing them would skip the check.
+func checkReferenceGrantAccess(ctx context.Context, reader client.Reader) error {
+	err := reader.List(ctx, &gwv1.ReferenceGrantList{}, client.Limit(1))
+	if apierrors.IsForbidden(err) {
+		return fmt.Errorf("controller cannot list referencegrants.gateway.networking.k8s.io; "+
+			"apply the controller ClusterRole from this release: %w", err)
+	}
+	return nil
+}
+
 func (r *routeReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	ctx = gwlog.StartReconcileTrace(ctx, r.log, "route", req.Name, req.Namespace)
 	defer func() {
@@ -169,14 +208,21 @@ func (r *routeReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 func (r *routeReconciler) reconcile(ctx context.Context, req ctrl.Request) error {
 	route, err := r.getRoute(ctx, req)
 	if err != nil {
+		if apierrors.IsNotFound(err) {
+			r.clearCrossNamespaceWarning(core.RouteKindForType(r.routeType), req.Namespace, req.Name)
+		}
 		return client.IgnoreNotFound(err)
 	}
 
 	if err = r.client.Get(ctx, req.NamespacedName, route.K8sObject()); err != nil {
+		if apierrors.IsNotFound(err) {
+			r.clearCrossNamespaceWarning(core.RouteKindForType(r.routeType), req.Namespace, req.Name)
+		}
 		return client.IgnoreNotFound(err)
 	}
 
 	if !r.isRouteRelevant(ctx, route) {
+		r.clearCrossNamespaceWarning(route.GroupKind().Kind, route.Namespace(), route.Name())
 		return nil
 	}
 
@@ -205,6 +251,7 @@ func (r *routeReconciler) reconcileDelete(ctx context.Context, req ctrl.Request,
 	}
 
 	r.log.Infow(ctx, "reconciled", "name", req.Name)
+	r.clearCrossNamespaceWarning(route.GroupKind().Kind, route.Namespace(), route.Name())
 	return r.finalizerManager.RemoveFinalizers(ctx, route.K8sObject(), routeTypeToFinalizer[r.routeType])
 }
 
@@ -341,6 +388,8 @@ func (r *routeReconciler) reconcileUpsert(ctx context.Context, req ctrl.Request,
 		// error.
 		r.log.Infof(ctx, "route: %s: %s", route.Name(), err)
 	}
+
+	r.reportUnpermittedCrossNamespaceRefs(ctx, route)
 
 	backendRefIPFamiliesErr := r.validateBackendRefsIpFamilies(ctx, route)
 
@@ -488,6 +537,10 @@ func (r *routeReconciler) validateBackendRefsIpFamilies(ctx context.Context, rou
 				continue
 			}
 
+			if allowed, err := gateway.IsBackendRefAllowedByReferenceGrant(ctx, r.client, route, backendRef); err != nil || !allowed {
+				continue
+			}
+
 			svc, err := gateway.GetServiceForBackendRef(ctx, r.client, route, backendRef)
 			if err != nil {
 				// Ignore error since Service might not be created yet
@@ -501,6 +554,97 @@ func (r *routeReconciler) validateBackendRefsIpFamilies(ctx context.Context, rou
 	}
 
 	return nil
+}
+
+func (r *routeReconciler) reportUnpermittedCrossNamespaceRefs(ctx context.Context, route core.Route) {
+	if r.lastCrossNamespaceWarning == nil {
+		return
+	}
+
+	var targets []string
+	seen := map[string]bool{}
+	evalFailed := false
+	for _, rule := range route.Spec().Rules() {
+		for _, backendRef := range rule.BackendRefs() {
+			if backendRef.Namespace() == nil || string(*backendRef.Namespace()) == route.Namespace() {
+				continue
+			}
+
+			allowed, err := gateway.IsBackendRefAllowedByReferenceGrant(ctx, r.client, route, backendRef)
+			if err != nil {
+				evalFailed = true
+				r.log.Warnw(ctx, "failed to evaluate ReferenceGrant for cross-namespace backendRef; skipping warning",
+					"route", route.Namespace()+"/"+route.Name(),
+					"backendRef", string(*backendRef.Namespace())+"/"+string(backendRef.Name()),
+					"error", err)
+				continue
+			}
+			if allowed {
+				continue
+			}
+
+			kind := "Service"
+			if backendRef.Kind() != nil {
+				kind = string(*backendRef.Kind())
+			}
+			target := string(*backendRef.Namespace()) + "/" + string(backendRef.Name()) + " (" + kind + ")"
+			if seen[target] {
+				continue
+			}
+			seen[target] = true
+			targets = append(targets, target)
+		}
+	}
+	sort.Strings(targets)
+
+	warnKey := route.GroupKind().Kind + "/" + route.Namespace() + "/" + route.Name()
+	fullTargets := strings.Join(targets, ", ")
+
+	if len(targets) == 0 {
+		// Only forget the route once we are sure it has no unpermitted reference; a
+		// transient evaluation error must not look like a fix.
+		if !evalFailed {
+			r.lastCrossNamespaceWarning.Delete(warnKey)
+		}
+		return
+	}
+
+	// The log line carries the complete target list on every reconcile; the event is only
+	// re-emitted when the set of unpermitted references changes, so repeated reconciles do
+	// not exhaust the route's shared Warning event budget.
+	r.log.Warnw(ctx, "cross-namespace backendRefs not permitted by any ReferenceGrant",
+		"route", route.Namespace()+"/"+route.Name(),
+		"backendRefs", fullTargets)
+
+	// A partial evaluation error must not rewrite the remembered set: a transient failure
+	// must not look like a change. Still record it once if nothing is stored yet, so a
+	// persistent error does not re-emit on every reconcile.
+	if prev, known := r.lastCrossNamespaceWarning.Load(warnKey); known && (prev == fullTargets || evalFailed) {
+		return
+	}
+	r.lastCrossNamespaceWarning.Store(warnKey, fullTargets)
+	r.eventRecorder.Event(route.K8sObject(), corev1.EventTypeWarning,
+		k8s.RouteEventReasonCrossNamespaceRefNotPermitted,
+		fmt.Sprintf("backendRefs %s are in a different namespace than route %s/%s and no "+
+			"ReferenceGrant permits them; they are not routed",
+			summarizeTargets(targets), route.Namespace(), route.Name()))
+}
+
+func summarizeTargets(targets []string) string {
+	const max = 10
+	if len(targets) <= max {
+		return strings.Join(targets, ", ")
+	}
+	return fmt.Sprintf("%s and %d more", strings.Join(targets[:max], ", "), len(targets)-max)
+}
+
+// clearCrossNamespaceWarning forgets the remembered warning for a route so a later
+// unpermitted reference re-emits the event. Called when a route is deleted, becomes
+// irrelevant, or no longer exists.
+func (r *routeReconciler) clearCrossNamespaceWarning(routeKind, namespace, name string) {
+	if r.lastCrossNamespaceWarning != nil {
+		r.lastCrossNamespaceWarning.Delete(routeKind + "/" + namespace + "/" + name)
+	}
 }
 
 var (
@@ -671,6 +815,16 @@ func (r *routeReconciler) validateBackedRefs(ctx context.Context, route core.Rou
 			if ref.Namespace() != nil {
 				namespace = string(*ref.Namespace())
 			}
+
+			allowed, err := gateway.IsBackendRefAllowedByReferenceGrant(ctx, r.client, route, ref)
+			if err != nil {
+				return empty, err
+			}
+			if !allowed {
+				msg := fmt.Sprintf("backendRef %s/%s (%s) is not permitted by any ReferenceGrant", namespace, ref.Name(), kind)
+				return r.newCondition(route, gwv1.RouteConditionResolvedRefs, gwv1.RouteReasonRefNotPermitted, msg), nil
+			}
+
 			objKey := types.NamespacedName{
 				Namespace: namespace,
 				Name:      string(ref.Name()),
@@ -685,16 +839,71 @@ func (r *routeReconciler) validateBackedRefs(ctx context.Context, route core.Rou
 			default:
 				return empty, fmt.Errorf("invalid backed end ref kind, must be validated before, kind=%s", kind)
 			}
-			err := r.client.Get(ctx, objKey, obj)
+			err = r.client.Get(ctx, objKey, obj)
 			if err != nil {
 				if apierrors.IsNotFound(err) {
 					msg := fmt.Sprintf("backendRef name: %s", ref.Name())
 					return r.newCondition(route, gwv1.RouteConditionResolvedRefs, gwv1.RouteReasonBackendNotFound, msg), nil
 				}
+				continue
+			}
+			managedTg, err := r.referencesManagedTargetGroup(ctx, obj)
+			if err != nil {
+				return empty, err
+			}
+			if managedTg != nil {
+				ownCluster := managedTg.ManagedBy == r.cloud.DefaultTags()[aws.TagManagedBy]
+				msg := managedTargetGroupMessage(namespace, string(ref.Name()), managedTg, ownCluster)
+				return r.newCondition(route, gwv1.RouteConditionResolvedRefs, gwv1.RouteReasonRefNotPermitted, msg), nil
 			}
 		}
 	}
 	return r.newCondition(route, gwv1.RouteConditionResolvedRefs, gwv1.RouteReasonResolvedRefs, ""), nil
+}
+
+// referencesManagedTargetGroup returns the managed target group obj's target-group-arn names, if any.
+// Lookup errors are returned so status, like the model build, keeps its previous state.
+func (r *routeReconciler) referencesManagedTargetGroup(ctx context.Context, obj client.Object) (*gateway.ManagedTargetGroup, error) {
+	if r.cloud == nil {
+		return nil, nil
+	}
+	arn := strings.TrimSpace(obj.GetAnnotations()[k8s.TargetGroupArnAnnotation])
+	if _, ok := obj.(*anv1alpha1.ServiceImport); !ok || arn == "" {
+		return nil, nil
+	}
+	if _, err := k8s.TargetGroupIdFromArn(arn); err != nil {
+		// Reported by the model build as InvalidExternalTargetGroup.
+		return nil, nil
+	}
+	tg, err := gateway.GetManagedTargetGroup(ctx, r.cloud.Lattice(), arn)
+	if services.IsNotFoundError(err) || services.IsLatticeAPINotFoundErr(err) {
+		// The model build reports it as ExternalTargetGroupNotFound; failing here would stop the
+		// rest of the status update.
+		return nil, nil
+	}
+	return tg, err
+}
+
+// managedTargetGroupMessage suggests a replacement and names only the route's own ServiceImport,
+// so status reveals nothing about other namespaces.
+func managedTargetGroupMessage(namespace, name string, tg *gateway.ManagedTargetGroup, ownCluster bool) string {
+	prefix := fmt.Sprintf("ServiceImport %s/%s sets %s to a target group", namespace, name, k8s.TargetGroupArnAnnotation)
+	importExport := "use a ServiceImport without " + k8s.TargetGroupArnAnnotation +
+		", named after the exported Service or with " + k8s.ExportNameAnnotation +
+		", in the export's namespace. If that is not this route's namespace, also add a ReferenceGrant there that allows this route"
+	switch {
+	case tg.Unreadable:
+		return prefix + " whose tags the controller can't read, so it can't confirm the target group isn't " +
+			"controller-managed. Allow the controller vpc-lattice:ListTagsForResource on it"
+	case tg.SourceType == latticemodel.SourceTypeSvcExport:
+		return prefix + " created for an exported Service. Instead, " + importExport
+	case ownCluster:
+		return prefix + " this controller created for a Kubernetes Service. Reference that Service with a backendRef " +
+			"instead, with a ReferenceGrant if it is in another namespace"
+	default:
+		return prefix + " another cluster's controller created for a Kubernetes Service. Export that Service with a " +
+			"ServiceExport in its cluster, then " + importExport
+	}
 }
 
 func (r *routeReconciler) newCondition(route core.Route, t gwv1.RouteConditionType, reason gwv1.RouteConditionReason, msg string) metav1.Condition {
