@@ -27,7 +27,6 @@ import (
 
 	"github.com/aws/aws-application-networking-k8s/pkg/aws"
 	"github.com/aws/aws-application-networking-k8s/pkg/k8s"
-	lattice_runtime "github.com/aws/aws-application-networking-k8s/pkg/runtime"
 	"github.com/aws/aws-application-networking-k8s/pkg/utils/gwlog"
 )
 
@@ -79,10 +78,7 @@ func (r *serviceReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 	}()
 
 	recErr := r.reconcile(ctx, req)
-	if recErr != nil {
-		r.log.Errorw(ctx, "reconcile error", "name", req.Name, "message", recErr.Error())
-	}
-	return lattice_runtime.HandleReconcileError(recErr)
+	return handleReconcileError(ctx, r.log, req.Name, recErr)
 }
 
 func (r *serviceReconciler) reconcile(ctx context.Context, req ctrl.Request) error {

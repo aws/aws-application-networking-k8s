@@ -18,7 +18,6 @@ import (
 	deploy "github.com/aws/aws-application-networking-k8s/pkg/deploy/lattice"
 	"github.com/aws/aws-application-networking-k8s/pkg/k8s"
 	policy "github.com/aws/aws-application-networking-k8s/pkg/k8s/policyhelper"
-	lattice_runtime "github.com/aws/aws-application-networking-k8s/pkg/runtime"
 	"github.com/aws/aws-application-networking-k8s/pkg/utils"
 	"github.com/aws/aws-application-networking-k8s/pkg/utils/gwlog"
 )
@@ -64,10 +63,7 @@ func (c *vpcAssociationPolicyReconciler) Reconcile(ctx context.Context, req ctrl
 	}()
 
 	recErr := c.reconcile(ctx, req)
-	if recErr != nil {
-		c.log.Errorw(ctx, "reconcile error", "name", req.Name, "message", recErr.Error())
-	}
-	res, retryErr := lattice_runtime.HandleReconcileError(recErr)
+	res, retryErr := handleReconcileError(ctx, c.log, req.Name, recErr)
 	if res.RequeueAfter != 0 {
 		c.log.Infow(ctx, "requeue request", "name", req.Name, "requeueAfter", res.RequeueAfter)
 	} else if retryErr != nil && !errors.Is(retryErr, reconcile.TerminalError(nil)) {
