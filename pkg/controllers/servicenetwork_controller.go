@@ -36,7 +36,6 @@ import (
 	"github.com/aws/aws-application-networking-k8s/pkg/controllers/predicates"
 	deploy "github.com/aws/aws-application-networking-k8s/pkg/deploy/lattice"
 	"github.com/aws/aws-application-networking-k8s/pkg/k8s"
-	lattice_runtime "github.com/aws/aws-application-networking-k8s/pkg/runtime"
 	"github.com/aws/aws-application-networking-k8s/pkg/utils"
 	"github.com/aws/aws-application-networking-k8s/pkg/utils/gwlog"
 )
@@ -85,10 +84,7 @@ func (r *serviceNetworkReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 	}()
 
 	recErr := r.reconcile(ctx, req)
-	if recErr != nil {
-		r.log.Infow(ctx, "reconcile error", "name", req.Name, "message", recErr.Error())
-	}
-	res, retryErr := lattice_runtime.HandleReconcileError(recErr)
+	res, retryErr := handleReconcileError(ctx, r.log, req.Name, recErr)
 	if res.RequeueAfter != 0 {
 		r.log.Infow(ctx, "requeue request", "name", req.Name, "requeueAfter", res.RequeueAfter)
 	} else if retryErr != nil && !errors.Is(retryErr, reconcile.TerminalError(nil)) {
