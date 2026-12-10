@@ -93,8 +93,8 @@ func NewDefaultTagging(cfg aws.Config) *defaultTagging {
 }
 
 // Use VPC Lattice API instead of the Resource Groups Tagging API
-func NewLatticeTagging(cfg aws.Config, acc string, region string, vpcId string) *latticeTagging {
-	api := NewDefaultLattice(cfg, acc, region)
+func NewLatticeTagging(cfg aws.Config, acc string, vpcId string) *latticeTagging {
+	api := NewDefaultLattice(cfg, acc)
 	return &latticeTagging{Lattice: api, vpcId: vpcId}
 }
 

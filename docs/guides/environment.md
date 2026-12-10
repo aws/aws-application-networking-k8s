@@ -56,6 +56,17 @@ When set as "debug", the Amazon VPC Lattice Gateway API Controller will emit deb
 
 ---
 
+#### `LATTICE_ENDPOINT`
+
+**Type:** *string*
+
+**Default:** *Resolved by the AWS SDK from the region and partition*
+
+Overrides the VPC Lattice API endpoint, for example to point the controller at a test endpoint. The Helm chart exposes this setting as `latticeEndpoint`.
+Leave it unset to use the standard endpoint for the partition. When unset, standard AWS SDK settings such as `AWS_ENDPOINT_URL_VPC_LATTICE` also apply.
+
+---
+
 #### `DEFAULT_SERVICE_NETWORK`
 
 **Type:** *string*
