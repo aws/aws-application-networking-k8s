@@ -31,6 +31,7 @@ nav:
     - Service Name Override: guides/service-name-override.md
     - Migrate to EKS: guides/migrate-to-eks.md
     - Controller Metrics: guides/metrics.md
+    - Security: guides/security.md
   - API Specification: api-reference.md
   - API Reference:
     - AccessLogPolicy: api-types/access-log-policy.md
