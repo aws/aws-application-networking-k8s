@@ -113,26 +113,9 @@ func (r *defaultRuleManager) buildLatticeRule(modelRule *model.Rule) (*vpclattic
 	}
 
 	if hasValidTargetGroup {
-		var latticeTGs []types.WeightedTargetGroup
-		for _, ruleTg := range modelRule.Spec.Action.TargetGroups {
-			// skip any invalid TGs - eventually VPC Lattice may support weighted fixed response
-			// and this logic can be more in line with the spec
-			if ruleTg.LatticeTgId == model.InvalidBackendRefTgId {
-				continue
-			}
-
-			weight := int32(ruleTg.Weight)
-			latticeTG := types.WeightedTargetGroup{
-				TargetGroupIdentifier: aws.String(ruleTg.LatticeTgId),
-				Weight:                &weight,
-			}
-
-			latticeTGs = append(latticeTGs, latticeTG)
-		}
-
 		gro.Action = &types.RuleActionMemberForward{
 			Value: types.ForwardAction{
-				TargetGroups: latticeTGs,
+				TargetGroups: buildWeightedTargetGroups(modelRule.Spec.Action.TargetGroups),
 			},
 		}
 	} else {
