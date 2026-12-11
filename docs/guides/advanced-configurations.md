@@ -28,8 +28,8 @@ kind: HTTPRoute
 metadata:
   name: example-route
   annotations:
-    application-networking.k8s.aws/rule-0-priority: "200"  # First rule gets higher priority
-    application-networking.k8s.aws/rule-1-priority: "100"  # Second rule gets lower priority
+    application-networking.k8s.aws/rule-0-priority: "100"  # Evaluated first
+    application-networking.k8s.aws/rule-1-priority: "200"  # Evaluated second
 spec:
   rules:
   - matches:                                               # This is rule[0]
@@ -43,10 +43,10 @@ spec:
 ```
 
 The `{index}` in the annotation corresponds to the zero-based index of the rule in the rules array. In this example:
-- `rule-0-priority: "200"` applies to the first rule matching `/api/v2`
-- `rule-1-priority: "100"` applies to the second rule matching `/api`
+- `rule-0-priority: "100"` applies to the first rule matching `/api/v2`
+- `rule-1-priority: "200"` applies to the second rule matching `/api`
 
-Higher priority values indicate higher precedence, so requests to `/api/v2` will be matched by the first rule (priority 200) before the second rule (priority 100) is considered.
+VPC Lattice evaluates rules from the lowest priority value to the highest, so requests to `/api/v2` will be matched by the first rule (priority 100) before the second rule (priority 200) is considered. Each rule in a listener must have a unique priority.
 
 #### Configuring Health Checks for ServiceExport
 
