@@ -5,12 +5,12 @@ import (
 
 	"k8s.io/apimachinery/pkg/types"
 
-	"github.com/aws/aws-application-networking-k8s/pkg/aws"
+	pkg_aws "github.com/aws/aws-application-networking-k8s/pkg/aws"
 	"github.com/aws/aws-application-networking-k8s/pkg/aws/services"
 	"github.com/aws/aws-application-networking-k8s/pkg/model/core"
 )
 
-const AccessLogPolicyTagKey = aws.TagBase + "AccessLogPolicy"
+const AccessLogPolicyTagKey = pkg_aws.TagBase + "AccessLogPolicy"
 
 type SourceType string
 

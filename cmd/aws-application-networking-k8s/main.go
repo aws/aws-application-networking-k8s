@@ -28,7 +28,7 @@ import (
 	k8swebhook "sigs.k8s.io/controller-runtime/pkg/webhook"
 	gwv1alpha2 "sigs.k8s.io/gateway-api/apis/v1alpha2"
 
-	"github.com/aws/aws-application-networking-k8s/pkg/aws"
+	pkg_aws "github.com/aws/aws-application-networking-k8s/pkg/aws"
 	"github.com/aws/aws-application-networking-k8s/pkg/utils/gwlog"
 
 	// Import all Kubernetes client auth plugins (e.g. Azure, GCP, OIDC, etc.)
@@ -173,7 +173,7 @@ func main() {
 		"ReconcileDefaultResyncInterval", config.ReconcileDefaultResyncInterval,
 	)
 
-	cloud, err := aws.NewCloud(log.Named("cloud"), aws.CloudConfig{
+	cloud, err := pkg_aws.NewCloud(log.Named("cloud"), pkg_aws.CloudConfig{
 		VpcId:                     config.VpcID,
 		AccountId:                 config.AccountID,
 		Region:                    config.Region,

@@ -6,23 +6,23 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/service/vpclattice/types"
 
-	"github.com/aws/aws-application-networking-k8s/pkg/aws"
+	pkg_aws "github.com/aws/aws-application-networking-k8s/pkg/aws"
 	"github.com/aws/aws-application-networking-k8s/pkg/aws/services"
 	"github.com/aws/aws-application-networking-k8s/pkg/model/core"
 	"github.com/aws/aws-application-networking-k8s/pkg/utils"
 )
 
 const (
-	K8SClusterNameKey      = aws.TagBase + "ClusterName"
-	K8SServiceNameKey      = aws.TagBase + "ServiceName"
-	K8SServiceNamespaceKey = aws.TagBase + "ServiceNamespace"
-	K8SRouteNameKey        = aws.TagBase + "RouteName"
-	K8SRouteNamespaceKey   = aws.TagBase + "RouteNamespace"
-	K8SSourceTypeKey       = aws.TagBase + "SourceTypeKey"
-	K8SProtocolVersionKey  = aws.TagBase + "ProtocolVersion"
+	K8SClusterNameKey      = pkg_aws.TagBase + "ClusterName"
+	K8SServiceNameKey      = pkg_aws.TagBase + "ServiceName"
+	K8SServiceNamespaceKey = pkg_aws.TagBase + "ServiceNamespace"
+	K8SRouteNameKey        = pkg_aws.TagBase + "RouteName"
+	K8SRouteNamespaceKey   = pkg_aws.TagBase + "RouteNamespace"
+	K8SSourceTypeKey       = pkg_aws.TagBase + "SourceTypeKey"
+	K8SProtocolVersionKey  = pkg_aws.TagBase + "ProtocolVersion"
 
 	// Service specific tags
-	K8SRouteTypeKey = aws.TagBase + "RouteType"
+	K8SRouteTypeKey = pkg_aws.TagBase + "RouteType"
 
 	MaxNamespaceLength = 55
 	MaxNameLength      = 55

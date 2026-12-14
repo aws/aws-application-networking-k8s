@@ -2,7 +2,7 @@ package eventhandlers
 
 import (
 	"context"
-	"github.com/aws/aws-application-networking-k8s/pkg/apis/applicationnetworking/v1alpha1"
+	anv1alpha1 "github.com/aws/aws-application-networking-k8s/pkg/apis/applicationnetworking/v1alpha1"
 	"github.com/aws/aws-application-networking-k8s/pkg/k8s"
 	"github.com/aws/aws-application-networking-k8s/pkg/model/core"
 	"github.com/aws/aws-application-networking-k8s/pkg/utils/gwlog"
@@ -40,7 +40,7 @@ func (h *serviceEventHandler) mapToServiceExport(ctx context.Context, obj client
 	var requests []reconcile.Request
 
 	// Handle TargetGroupPolicy changes more directly for ServiceExport
-	if tgp, ok := obj.(*v1alpha1.TargetGroupPolicy); ok {
+	if tgp, ok := obj.(*anv1alpha1.TargetGroupPolicy); ok {
 		requests = h.mapTargetGroupPolicyToServiceExport(ctx, tgp)
 		if len(requests) > 0 {
 			return requests
@@ -63,7 +63,7 @@ func (h *serviceEventHandler) mapToService(ctx context.Context, obj client.Objec
 	switch typed := obj.(type) {
 	case *corev1.Service:
 		return typed
-	case *v1alpha1.TargetGroupPolicy:
+	case *anv1alpha1.TargetGroupPolicy:
 		return h.mapper.TargetGroupPolicyToService(ctx, typed)
 	case *discoveryv1.EndpointSlice:
 		return h.mapper.EndpointSliceToService(ctx, typed)
@@ -71,7 +71,7 @@ func (h *serviceEventHandler) mapToService(ctx context.Context, obj client.Objec
 	return nil
 }
 
-func (h *serviceEventHandler) mapTargetGroupPolicyToServiceExport(ctx context.Context, tgp *v1alpha1.TargetGroupPolicy) []reconcile.Request {
+func (h *serviceEventHandler) mapTargetGroupPolicyToServiceExport(ctx context.Context, tgp *anv1alpha1.TargetGroupPolicy) []reconcile.Request {
 	var requests []reconcile.Request
 
 	targetRef := tgp.GetTargetRef()
@@ -80,8 +80,8 @@ func (h *serviceEventHandler) mapTargetGroupPolicyToServiceExport(ctx context.Co
 	}
 
 	// Check if the policy directly targets a ServiceExport
-	if targetRef.Kind == "ServiceExport" && (targetRef.Group == "" || targetRef.Group == v1alpha1.GroupName) {
-		svcExport := &v1alpha1.ServiceExport{}
+	if targetRef.Kind == "ServiceExport" && (targetRef.Group == "" || targetRef.Group == anv1alpha1.GroupName) {
+		svcExport := &anv1alpha1.ServiceExport{}
 		key := client.ObjectKey{
 			Name:      string(targetRef.Name),
 			Namespace: tgp.Namespace,
@@ -99,7 +99,7 @@ func (h *serviceEventHandler) mapTargetGroupPolicyToServiceExport(ctx context.Co
 
 	// Check if the policy targets a Service that has a corresponding ServiceExport
 	if targetRef.Kind == "Service" && (targetRef.Group == "" || targetRef.Group == corev1.GroupName) {
-		svcExport := &v1alpha1.ServiceExport{}
+		svcExport := &anv1alpha1.ServiceExport{}
 		key := client.ObjectKey{
 			Name:      string(targetRef.Name),
 			Namespace: tgp.Namespace,

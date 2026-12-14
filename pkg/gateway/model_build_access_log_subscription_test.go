@@ -8,7 +8,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/stretchr/testify/assert"
 	"go.uber.org/mock/gomock"
-	apimachineryv1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
@@ -17,7 +17,7 @@ import (
 
 	anv1alpha1 "github.com/aws/aws-application-networking-k8s/pkg/apis/applicationnetworking/v1alpha1"
 	"github.com/aws/aws-application-networking-k8s/pkg/model/core"
-	"github.com/aws/aws-application-networking-k8s/pkg/model/lattice"
+	model "github.com/aws/aws-application-networking-k8s/pkg/model/lattice"
 	"github.com/aws/aws-application-networking-k8s/pkg/utils/gwlog"
 )
 
@@ -47,7 +47,7 @@ func Test_BuildAccessLogSubscription(t *testing.T) {
 		description      string
 		input            *anv1alpha1.AccessLogPolicy
 		targetRefName    string
-		expectedOutput   *lattice.AccessLogSubscription
+		expectedOutput   *model.AccessLogSubscription
 		onlyCompareSpecs bool
 		expectedError    error
 	}{
@@ -55,7 +55,7 @@ func Test_BuildAccessLogSubscription(t *testing.T) {
 			description:   "Policy on Gateway uses passed targetRefName as ServiceNetwork SourceName",
 			targetRefName: name,
 			input: &anv1alpha1.AccessLogPolicy{
-				ObjectMeta: apimachineryv1.ObjectMeta{
+				ObjectMeta: metav1.ObjectMeta{
 					Namespace: namespace,
 					Name:      name,
 				},
@@ -67,9 +67,9 @@ func Test_BuildAccessLogSubscription(t *testing.T) {
 					},
 				},
 			},
-			expectedOutput: &lattice.AccessLogSubscription{
-				Spec: lattice.AccessLogSubscriptionSpec{
-					SourceType:        lattice.ServiceNetworkSourceType,
+			expectedOutput: &model.AccessLogSubscription{
+				Spec: model.AccessLogSubscriptionSpec{
+					SourceType:        model.ServiceNetworkSourceType,
 					SourceName:        name,
 					DestinationArn:    s3DestinationArn,
 					ALPNamespacedName: expectedNamespacedName,
@@ -83,7 +83,7 @@ func Test_BuildAccessLogSubscription(t *testing.T) {
 			description:   "Policy on HTTPRoute uses passed targetRefName as Service SourceName",
 			targetRefName: name,
 			input: &anv1alpha1.AccessLogPolicy{
-				ObjectMeta: apimachineryv1.ObjectMeta{
+				ObjectMeta: metav1.ObjectMeta{
 					Namespace: namespace,
 					Name:      name,
 				},
@@ -95,9 +95,9 @@ func Test_BuildAccessLogSubscription(t *testing.T) {
 					},
 				},
 			},
-			expectedOutput: &lattice.AccessLogSubscription{
-				Spec: lattice.AccessLogSubscriptionSpec{
-					SourceType:        lattice.ServiceSourceType,
+			expectedOutput: &model.AccessLogSubscription{
+				Spec: model.AccessLogSubscriptionSpec{
+					SourceType:        model.ServiceSourceType,
 					SourceName:        name,
 					DestinationArn:    s3DestinationArn,
 					ALPNamespacedName: expectedNamespacedName,
@@ -111,7 +111,7 @@ func Test_BuildAccessLogSubscription(t *testing.T) {
 			description:   "Policy on GRPCRoute uses passed targetRefName as Service SourceName",
 			targetRefName: name,
 			input: &anv1alpha1.AccessLogPolicy{
-				ObjectMeta: apimachineryv1.ObjectMeta{
+				ObjectMeta: metav1.ObjectMeta{
 					Namespace: namespace,
 					Name:      name,
 				},
@@ -123,9 +123,9 @@ func Test_BuildAccessLogSubscription(t *testing.T) {
 					},
 				},
 			},
-			expectedOutput: &lattice.AccessLogSubscription{
-				Spec: lattice.AccessLogSubscriptionSpec{
-					SourceType:        lattice.ServiceSourceType,
+			expectedOutput: &model.AccessLogSubscription{
+				Spec: model.AccessLogSubscriptionSpec{
+					SourceType:        model.ServiceSourceType,
 					SourceName:        name,
 					DestinationArn:    s3DestinationArn,
 					ALPNamespacedName: expectedNamespacedName,
@@ -139,10 +139,10 @@ func Test_BuildAccessLogSubscription(t *testing.T) {
 			description:   "Policy on Gateway with deletion timestamp is marked as deleted",
 			targetRefName: name,
 			input: &anv1alpha1.AccessLogPolicy{
-				ObjectMeta: apimachineryv1.ObjectMeta{
+				ObjectMeta: metav1.ObjectMeta{
 					Namespace:         namespace,
 					Name:              name,
-					DeletionTimestamp: &apimachineryv1.Time{},
+					DeletionTimestamp: &metav1.Time{},
 					Annotations: map[string]string{
 						anv1alpha1.AccessLogSubscriptionAnnotationKey: "arn:aws:vpc-lattice:us-west-2:123456789012:accesslogsubscription/als-12345678901234567",
 					},
@@ -155,9 +155,9 @@ func Test_BuildAccessLogSubscription(t *testing.T) {
 					},
 				},
 			},
-			expectedOutput: &lattice.AccessLogSubscription{
-				Spec: lattice.AccessLogSubscriptionSpec{
-					SourceType:        lattice.ServiceNetworkSourceType,
+			expectedOutput: &model.AccessLogSubscription{
+				Spec: model.AccessLogSubscriptionSpec{
+					SourceType:        model.ServiceNetworkSourceType,
 					SourceName:        name,
 					DestinationArn:    s3DestinationArn,
 					ALPNamespacedName: expectedNamespacedName,
@@ -171,7 +171,7 @@ func Test_BuildAccessLogSubscription(t *testing.T) {
 			description:   "Policy on Gateway with Access Log Subscription annotation present is marked as updated",
 			targetRefName: name,
 			input: &anv1alpha1.AccessLogPolicy{
-				ObjectMeta: apimachineryv1.ObjectMeta{
+				ObjectMeta: metav1.ObjectMeta{
 					Namespace: namespace,
 					Name:      name,
 					Annotations: map[string]string{
@@ -186,9 +186,9 @@ func Test_BuildAccessLogSubscription(t *testing.T) {
 					},
 				},
 			},
-			expectedOutput: &lattice.AccessLogSubscription{
-				Spec: lattice.AccessLogSubscriptionSpec{
-					SourceType:        lattice.ServiceNetworkSourceType,
+			expectedOutput: &model.AccessLogSubscription{
+				Spec: model.AccessLogSubscriptionSpec{
+					SourceType:        model.ServiceNetworkSourceType,
 					SourceName:        name,
 					DestinationArn:    s3DestinationArn,
 					ALPNamespacedName: expectedNamespacedName,
@@ -202,10 +202,10 @@ func Test_BuildAccessLogSubscription(t *testing.T) {
 			description:   "Delete event skips destinationArn validation",
 			targetRefName: name,
 			input: &anv1alpha1.AccessLogPolicy{
-				ObjectMeta: apimachineryv1.ObjectMeta{
+				ObjectMeta: metav1.ObjectMeta{
 					Namespace:         namespace,
 					Name:              name,
-					DeletionTimestamp: &apimachineryv1.Time{},
+					DeletionTimestamp: &metav1.Time{},
 					Annotations: map[string]string{
 						anv1alpha1.AccessLogSubscriptionAnnotationKey: "arn:aws:vpc-lattice:us-west-2:123456789012:accesslogsubscription/als-12345678901234567",
 					},
@@ -217,9 +217,9 @@ func Test_BuildAccessLogSubscription(t *testing.T) {
 					},
 				},
 			},
-			expectedOutput: &lattice.AccessLogSubscription{
-				Spec: lattice.AccessLogSubscriptionSpec{
-					SourceType:        lattice.ServiceNetworkSourceType,
+			expectedOutput: &model.AccessLogSubscription{
+				Spec: model.AccessLogSubscriptionSpec{
+					SourceType:        model.ServiceNetworkSourceType,
 					SourceName:        name,
 					DestinationArn:    "",
 					ALPNamespacedName: expectedNamespacedName,
@@ -259,7 +259,7 @@ func Test_BuildAccessLogSubscription_WithAndWithoutAdditionalTagsAnnotation(t *t
 		{
 			name: "AccessLogPolicy with additional tags annotation",
 			input: &anv1alpha1.AccessLogPolicy{
-				ObjectMeta: apimachineryv1.ObjectMeta{
+				ObjectMeta: metav1.ObjectMeta{
 					Namespace: namespace,
 					Name:      name,
 					Annotations: map[string]string{
@@ -284,7 +284,7 @@ func Test_BuildAccessLogSubscription_WithAndWithoutAdditionalTagsAnnotation(t *t
 		{
 			name: "AccessLogPolicy without additional tags annotation",
 			input: &anv1alpha1.AccessLogPolicy{
-				ObjectMeta: apimachineryv1.ObjectMeta{
+				ObjectMeta: metav1.ObjectMeta{
 					Namespace: namespace,
 					Name:      name,
 				},

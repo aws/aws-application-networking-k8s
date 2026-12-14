@@ -33,7 +33,7 @@ import (
 	"github.com/aws/aws-application-networking-k8s/pkg/gateway"
 	"github.com/aws/aws-application-networking-k8s/pkg/k8s"
 	"github.com/aws/aws-application-networking-k8s/pkg/model/core"
-	latticemodel "github.com/aws/aws-application-networking-k8s/pkg/model/lattice"
+	model "github.com/aws/aws-application-networking-k8s/pkg/model/lattice"
 	"github.com/aws/aws-application-networking-k8s/pkg/utils/gwlog"
 )
 
@@ -429,7 +429,7 @@ func TestValidateBackedRefs_ManagedExternalTargetGroup(t *testing.T) {
 			name: "target group of this cluster's route points to a backendRef",
 			tags: map[string]string{
 				pkg_aws.TagManagedBy:                                 ownManagedBy,
-				latticemodel.K8SSourceTypeKey:                        string(latticemodel.SourceTypeHTTPRoute),
+				model.K8SSourceTypeKey:                               string(model.SourceTypeHTTPRoute),
 				"application-networking.k8s.aws/K8SServiceNamespace": "secret-ns",
 			},
 			wantReason: gwv1.RouteReasonRefNotPermitted,
@@ -439,7 +439,7 @@ func TestValidateBackedRefs_ManagedExternalTargetGroup(t *testing.T) {
 			name: "target group of another cluster's route points to exporting it",
 			tags: map[string]string{
 				pkg_aws.TagManagedBy:                                 "111122223333/other/vpc-0",
-				latticemodel.K8SSourceTypeKey:                        string(latticemodel.SourceTypeHTTPRoute),
+				model.K8SSourceTypeKey:                               string(model.SourceTypeHTTPRoute),
 				"application-networking.k8s.aws/K8SServiceNamespace": "secret-ns",
 			},
 			wantReason: gwv1.RouteReasonRefNotPermitted,
@@ -449,7 +449,7 @@ func TestValidateBackedRefs_ManagedExternalTargetGroup(t *testing.T) {
 			name: "target group of a ServiceExport points to export discovery",
 			tags: map[string]string{
 				pkg_aws.TagManagedBy:                                 "111122223333/other/vpc-0",
-				latticemodel.K8SSourceTypeKey:                        string(latticemodel.SourceTypeSvcExport),
+				model.K8SSourceTypeKey:                               string(model.SourceTypeSvcExport),
 				"application-networking.k8s.aws/K8SServiceNamespace": "secret-ns",
 			},
 			wantReason: gwv1.RouteReasonRefNotPermitted,

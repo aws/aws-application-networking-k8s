@@ -38,7 +38,7 @@ import (
 	"slices"
 
 	anv1alpha1 "github.com/aws/aws-application-networking-k8s/pkg/apis/applicationnetworking/v1alpha1"
-	"github.com/aws/aws-application-networking-k8s/pkg/aws"
+	pkg_aws "github.com/aws/aws-application-networking-k8s/pkg/aws"
 	"github.com/aws/aws-application-networking-k8s/pkg/aws/services"
 	"github.com/aws/aws-application-networking-k8s/pkg/config"
 	"github.com/aws/aws-application-networking-k8s/pkg/controllers/predicates"
@@ -64,13 +64,13 @@ type accessLogPolicyReconciler struct {
 	eventRecorder    record.EventRecorder
 	modelBuilder     gateway.AccessLogSubscriptionModelBuilder
 	stackDeployer    deploy.StackDeployer
-	cloud            aws.Cloud
+	cloud            pkg_aws.Cloud
 	stackMarshaller  deploy.StackMarshaller
 }
 
 func RegisterAccessLogPolicyController(
 	log gwlog.Logger,
-	cloud aws.Cloud,
+	cloud pkg_aws.Cloud,
 	finalizerManager k8s.FinalizerManager,
 	mgr ctrl.Manager,
 ) error {
