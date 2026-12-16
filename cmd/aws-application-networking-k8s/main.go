@@ -17,14 +17,19 @@ limitations under the License.
 package main
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/aws/aws-application-networking-k8s/pkg/webhook"
 	"github.com/go-logr/zapr"
+	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/rest"
 	k8swebhook "sigs.k8s.io/controller-runtime/pkg/webhook"
 	gwv1alpha2 "sigs.k8s.io/gateway-api/apis/v1alpha2"
 
@@ -140,6 +145,23 @@ func checkRequiredCRDs(mgr ctrl.Manager) error {
 	return nil
 }
 
+func lookupControllerID(restCfg *rest.Config, log *zap.SugaredLogger) string {
+	client, err := kubernetes.NewForConfig(restCfg)
+	if err != nil {
+		log.Warnf("controller ID user agent disabled: %s", err)
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	id, err := k8s.ControllerID(ctx, client)
+	if err != nil {
+		log.Warnf("controller ID user agent disabled: %s", err)
+		return ""
+	}
+	log.Infow("controller ID", "ControllerID", id)
+	return id
+}
+
 func main() {
 	var metricsAddr string
 	var enableLeaderElection bool
@@ -170,8 +192,15 @@ func main() {
 		"ClusterName", config.ClusterName,
 		"LogLevel", logLevel,
 		"DisableTaggingServiceAPI", config.DisableTaggingServiceAPI,
+		"DisableControllerIDUserAgent", config.DisableControllerIDUserAgent,
 		"ReconcileDefaultResyncInterval", config.ReconcileDefaultResyncInterval,
 	)
+
+	restCfg := ctrl.GetConfigOrDie()
+	controllerID := ""
+	if !config.DisableControllerIDUserAgent {
+		controllerID = lookupControllerID(restCfg, setupLog)
+	}
 
 	cloud, err := aws.NewCloud(log.Named("cloud"), aws.CloudConfig{
 		VpcId:                     config.VpcID,
@@ -179,6 +208,7 @@ func main() {
 		Region:                    config.Region,
 		ClusterName:               config.ClusterName,
 		TaggingServiceAPIDisabled: config.DisableTaggingServiceAPI,
+		ControllerID:              controllerID,
 	}, metrics.Registry)
 	if err != nil {
 		setupLog.Fatal("cloud client setup failed: %s", err)
@@ -199,7 +229,7 @@ func main() {
 		setupLog.Infof("Webhook is disabled, value: '%s'", config.WebhookEnabled)
 	}
 
-	mgr, err := ctrl.NewManager(ctrl.GetConfigOrDie(), ctrl.Options{
+	mgr, err := ctrl.NewManager(restCfg, ctrl.Options{
 		Scheme: scheme,
 		Metrics: metricsserver.Options{
 			BindAddress: metricsAddr,
