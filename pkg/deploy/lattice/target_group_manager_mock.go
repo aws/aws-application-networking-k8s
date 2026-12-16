@@ -57,6 +57,21 @@ func (mr *MockTargetGroupManagerMockRecorder) Delete(ctx, modelTg any) *gomock.C
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Delete", reflect.TypeOf((*MockTargetGroupManager)(nil).Delete), ctx, modelTg)
 }
 
+// Get mocks base method.
+func (m *MockTargetGroupManager) Get(ctx context.Context, tgIdentifier string) (*types.TargetGroupSummary, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "Get", ctx, tgIdentifier)
+	ret0, _ := ret[0].(*types.TargetGroupSummary)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// Get indicates an expected call of Get.
+func (mr *MockTargetGroupManagerMockRecorder) Get(ctx, tgIdentifier any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Get", reflect.TypeOf((*MockTargetGroupManager)(nil).Get), ctx, tgIdentifier)
+}
+
 // IsTargetGroupMatch mocks base method.
 func (m *MockTargetGroupManager) IsTargetGroupMatch(ctx context.Context, modelTg *lattice.TargetGroup, latticeTg *types.TargetGroupSummary, latticeTags *lattice.TargetGroupTagFields) (bool, error) {
 	m.ctrl.T.Helper()
@@ -85,6 +100,21 @@ func (m *MockTargetGroupManager) List(ctx context.Context) ([]tgListOutput, erro
 func (mr *MockTargetGroupManagerMockRecorder) List(ctx any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "List", reflect.TypeOf((*MockTargetGroupManager)(nil).List), ctx)
+}
+
+// ListInVpc mocks base method.
+func (m *MockTargetGroupManager) ListInVpc(ctx context.Context, vpcId string) ([]tgListOutput, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ListInVpc", ctx, vpcId)
+	ret0, _ := ret[0].([]tgListOutput)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ListInVpc indicates an expected call of ListInVpc.
+func (mr *MockTargetGroupManagerMockRecorder) ListInVpc(ctx, vpcId any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListInVpc", reflect.TypeOf((*MockTargetGroupManager)(nil).ListInVpc), ctx, vpcId)
 }
 
 // ResolveRuleTgIds mocks base method.
