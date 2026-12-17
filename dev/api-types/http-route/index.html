@@ -1953,6 +1953,8 @@ This allows you to define and manage the routing of HTTP and HTTPS traffic withi
 <li><strong>QueryParam Matches</strong>: Matching by QueryParameters is not supported.</li>
 <li><strong>Header Matches Limit</strong>: A maximum of 5 header matches per rule is supported.</li>
 <li><strong>Case Insensitivity</strong>: All path matches are currently case-insensitive.</li>
+<li><strong>Backend Weights</strong>: VPC Lattice supports weights from 0 to 999. If a rule has a weight above 999, the controller scales
+  all weights in that rule down to fit, so the traffic split can differ slightly from the one you set.</li>
 </ul>
 <h3 id="annotations">Annotations<a class="headerlink" href="#annotations" title="Permanent link">&para;</a></h3>
 <ul>
