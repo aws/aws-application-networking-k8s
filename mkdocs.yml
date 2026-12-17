@@ -25,9 +25,11 @@ nav:
     - TLS Passthrough: guides/tls-passthrough.md
     - Pod Readiness Gates: guides/pod-readiness-gates.md
     - Configuration: guides/environment.md
+    - Multi-Environment Access (SNE): guides/service-network-endpoint.md
     - Drift Detection: guides/drift-detection.md
     - Additional Tags: guides/additional-tags.md
     - Service Name Override: guides/service-name-override.md
+    - Migrate to EKS: guides/migrate-to-eks.md
     - Controller Metrics: guides/metrics.md
   - API Specification: api-reference.md
   - API Reference:
@@ -36,6 +38,7 @@ nav:
     - GRPCRoute: api-types/grpc-route.md
     - HTTPRoute: api-types/http-route.md
     - TLSRoute: api-types/tls-route.md
+    - ReferenceGrant: api-types/reference-grant.md
     - IAMAuthPolicy:  api-types/iam-auth-policy.md
     - Service: api-types/service.md
     - ServiceExport: api-types/service-export.md

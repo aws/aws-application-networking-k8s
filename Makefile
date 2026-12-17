@@ -92,7 +92,7 @@ setup:
 
 .PHONY: docker-build
 docker-build: test ## Build docker image with the manager.
-	sudo docker build -t ${IMG} .
+	sudo docker build --build-arg VERSION=${VERSION} -t ${IMG} .
 
 .PHONY: docker-push
 docker-push: ## Push docker image with the manager.
@@ -122,6 +122,7 @@ e2e-test: ## Run e2e tests against cluster pointed to by ~/.kube/config
 		--timeout=120m \
 		--focus="${FOCUS}" \
 		--skip="${SKIP}" \
+		--label-filter="${LABEL}" \
 		-v \
 		./suites/integration/...
 
@@ -178,6 +179,10 @@ ifdef INSTALL_CONTROLLER
 		--set=defaultServiceNetwork=conformance-test \
 		--set=enableServiceNetworkOverride=true \
 		--set=log.level=debug \
+		--set=awsRegion=$(REGION) \
+		--set=awsAccountId=$(AWS_ACCOUNT_ID) \
+		--set=clusterVpcId=$(CLUSTER_VPC_ID) \
+		--set=clusterName=$(CLUSTER_NAME) \
 		--wait
 endif
 	kubectl apply -f files/controller-installation/gatewayclass.yaml

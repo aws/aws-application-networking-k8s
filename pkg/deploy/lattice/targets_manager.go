@@ -77,8 +77,44 @@ func (s *defaultTargetsManager) Update(ctx context.Context, modelTargets *model.
 	}
 
 	err1 := s.deregisterTargets(ctx, modelTg, staleTargets)
-	err2 := s.registerTargets(ctx, modelTg, modelTargets.Spec.TargetList)
+
+	// Register only the delta, not the full desired list. When a few targets
+	// change in a large set, this sends one small RegisterTargets call instead
+	// of re-chunking and re-sending every target.
+	newTargets := s.findNewTargets(modelTargets, latticeTargets)
+	err2 := s.registerTargets(ctx, modelTg, newTargets)
 	return errors.Join(err1, err2)
+}
+
+// findNewTargets returns desired targets not already live in a non-draining
+// state. A desired-but-Draining target is included so it gets resurrected
+// (the inverse of findStaleTargets, which excludes draining targets).
+func (s *defaultTargetsManager) findNewTargets(
+	modelTargets *model.Targets,
+	listTargetsOutput []types.TargetSummary) []model.Target {
+
+	nonDrainingLive := utils.NewSet[model.Target]()
+	for _, target := range listTargetsOutput {
+		if string(target.Status) == string(types.TargetStatusDraining) {
+			continue
+		}
+		nonDrainingLive.Put(model.Target{
+			TargetIP: aws.ToString(target.Id),
+			Port:     int64(aws.ToInt32(target.Port)),
+		})
+	}
+
+	newTargets := make([]model.Target, 0)
+	for _, target := range modelTargets.Spec.TargetList {
+		ipPort := model.Target{
+			TargetIP: target.TargetIP,
+			Port:     target.Port,
+		}
+		if !nonDrainingLive.Contains(ipPort) {
+			newTargets = append(newTargets, ipPort)
+		}
+	}
+	return newTargets
 }
 
 func (s *defaultTargetsManager) findStaleTargets(

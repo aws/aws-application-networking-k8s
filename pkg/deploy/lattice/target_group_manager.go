@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
+	"slices"
+	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/vpclattice"
@@ -28,9 +31,11 @@ type TargetGroupManager interface {
 	Upsert(ctx context.Context, modelTg *model.TargetGroup) (model.TargetGroupStatus, error)
 	Delete(ctx context.Context, modelTg *model.TargetGroup) error
 	List(ctx context.Context) ([]tgListOutput, error)
+	ListInVpc(ctx context.Context, vpcId string) ([]tgListOutput, error)
 	IsTargetGroupMatch(ctx context.Context, modelTg *model.TargetGroup, latticeTg *types.TargetGroupSummary,
 		latticeTags *model.TargetGroupTagFields) (bool, error)
 	ResolveRuleTgIds(ctx context.Context, modelRuleAction *model.RuleAction, stack core.Stack) error
+	Get(ctx context.Context, tgIdentifier string) (*types.TargetGroupSummary, error)
 }
 
 type defaultTargetGroupManager struct {
@@ -270,6 +275,38 @@ func (s *defaultTargetGroupManager) Delete(ctx context.Context, modelTg *model.T
 	return nil
 }
 
+// Get reads one target group from VPC Lattice, including its current ServiceArns, and
+// returns it as a summary. Returns nil, nil if the target group does not exist.
+func (s *defaultTargetGroupManager) Get(ctx context.Context, tgIdentifier string) (*types.TargetGroupSummary, error) {
+	resp, err := s.awsCloud.Lattice().GetTargetGroup(ctx, &vpclattice.GetTargetGroupInput{
+		TargetGroupIdentifier: aws.String(tgIdentifier),
+	})
+	if err != nil {
+		if services.IsLatticeAPINotFoundErr(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	summary := &types.TargetGroupSummary{
+		Arn:           resp.Arn,
+		Id:            resp.Id,
+		Name:          resp.Name,
+		Status:        resp.Status,
+		Type:          resp.Type,
+		ServiceArns:   resp.ServiceArns,
+		CreatedAt:     resp.CreatedAt,
+		LastUpdatedAt: resp.LastUpdatedAt,
+	}
+	if cfg := resp.Config; cfg != nil {
+		summary.Port = cfg.Port
+		summary.Protocol = cfg.Protocol
+		summary.IpAddressType = cfg.IpAddressType
+		summary.VpcIdentifier = cfg.VpcIdentifier
+		summary.LambdaEventStructureVersion = cfg.LambdaEventStructureVersion
+	}
+	return summary, nil
+}
+
 type tgListOutput struct {
 	tgSummary types.TargetGroupSummary
 	tags      services.Tags
@@ -277,10 +314,20 @@ type tgListOutput struct {
 
 // Retrieve all TGs in the account, including tags. If individual tags fetch fails, tags will be nil for that tg
 func (s *defaultTargetGroupManager) List(ctx context.Context) ([]tgListOutput, error) {
+	return s.list(ctx, &vpclattice.ListTargetGroupsInput{})
+}
+
+// Retrieve TGs in the given VPC, including tags. Tags are fetched for every listed TG,
+// one ListTagsForResource call each when the tagging service API is disabled, so callers
+// that only need one VPC should use this rather than List.
+func (s *defaultTargetGroupManager) ListInVpc(ctx context.Context, vpcId string) ([]tgListOutput, error) {
+	return s.list(ctx, &vpclattice.ListTargetGroupsInput{VpcIdentifier: aws.String(vpcId)})
+}
+
+func (s *defaultTargetGroupManager) list(ctx context.Context, input *vpclattice.ListTargetGroupsInput) ([]tgListOutput, error) {
 	lattice := s.awsCloud.Lattice()
 	var tgList []tgListOutput
-	targetGroupListInput := vpclattice.ListTargetGroupsInput{}
-	resp, err := lattice.ListTargetGroupsAsList(ctx, &targetGroupListInput)
+	resp, err := lattice.ListTargetGroupsAsList(ctx, input)
 	if err != nil {
 		return nil, err
 	}
@@ -304,6 +351,15 @@ func (s *defaultTargetGroupManager) List(ctx context.Context) ([]tgListOutput, e
 	return tgList, err
 }
 
+// findTargetGroup returns the target group that matches the model, or nil when
+// none exists. Upsert creates a target group on a nil result, so a miss must be
+// real.
+//
+// With the Resource Groups Tagging API (DISABLE_TAGGING_SERVICE_API=false) the
+// first lookup reads an eventually consistent index that can omit a target
+// group for a while after it is created. On a miss, the target groups in the
+// model's VPC are read through the VPC Lattice API before reporting that none
+// exists.
 func (s *defaultTargetGroupManager) findTargetGroup(
 	ctx context.Context,
 	modelTargetGroup *model.TargetGroup,
@@ -313,10 +369,89 @@ func (s *defaultTargetGroupManager) findTargetGroup(
 	if err != nil {
 		return nil, err
 	}
-	if len(arns) == 0 {
+	latticeTg, err := s.firstMatchingTargetGroup(ctx, modelTargetGroup, arns)
+	if err != nil || latticeTg != nil {
+		return latticeTg, err
+	}
+
+	// With the Tagging API disabled, the lookup above already read VPC Lattice.
+	if s.awsCloud.Config().TaggingServiceAPIDisabled {
 		return nil, nil
 	}
 
+	latticeArns, err := s.findTargetGroupArnsInLattice(ctx, modelTargetGroup, arns)
+	if err != nil {
+		return nil, fmt.Errorf("failed to confirm that target group %s does not exist: %w",
+			model.TgNamePrefix(modelTargetGroup.Spec), err)
+	}
+	latticeTg, err = s.firstMatchingTargetGroup(ctx, modelTargetGroup, latticeArns)
+	if latticeTg != nil {
+		s.log.Infof(ctx, "Found target group %s through VPC Lattice after the Resource Groups Tagging API missed it",
+			aws.ToString(latticeTg.Arn))
+	}
+	return latticeTg, err
+}
+
+// findTargetGroupArnsInLattice lists the target groups in the model's VPC
+// through VPC Lattice and returns the ARNs whose name prefix, immutable fields
+// and identifying tags match the model. ARNs in skip were already checked and
+// are ignored. Tags are read only for target groups that pass the other checks.
+//
+// The name prefix check relies on target groups being named by
+// model.GenerateTgName. A target group named otherwise predates the current
+// naming and has long been in the tag index, so the first lookup finds it.
+func (s *defaultTargetGroupManager) findTargetGroupArnsInLattice(
+	ctx context.Context,
+	modelTg *model.TargetGroup,
+	skip []string,
+) ([]string, error) {
+	lattice := s.awsCloud.Lattice()
+	tgs, err := lattice.ListTargetGroupsAsList(ctx, &vpclattice.ListTargetGroupsInput{
+		VpcIdentifier: aws.String(modelTg.Spec.VpcId),
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	namePrefix := model.TgNamePrefix(modelTg.Spec) + "-"
+	var arns []string
+	for i := range tgs {
+		tg := &tgs[i]
+		arn := aws.ToString(tg.Arn)
+		if slices.Contains(skip, arn) || !strings.HasPrefix(aws.ToString(tg.Name), namePrefix) {
+			continue
+		}
+		match, err := s.IsTargetGroupMatch(ctx, modelTg, tg, nil)
+		if err != nil {
+			return nil, err
+		}
+		if !match {
+			continue
+		}
+		tagsResp, err := lattice.ListTagsForResource(ctx, &vpclattice.ListTagsForResourceInput{
+			ResourceArn: tg.Arn,
+		})
+		if err != nil {
+			if services.IsNotFoundError(err) {
+				continue
+			}
+			return nil, err
+		}
+		if model.TagFieldsMatch(modelTg.Spec, model.TGTagFieldsFromTags(tagsResp.Tags)) {
+			arns = append(arns, arn)
+		}
+	}
+	return arns, nil
+}
+
+// firstMatchingTargetGroup gets each candidate ARN and returns the first usable
+// target group whose immutable fields match the model. Callers have already
+// matched the identifying tags.
+func (s *defaultTargetGroupManager) firstMatchingTargetGroup(
+	ctx context.Context,
+	modelTargetGroup *model.TargetGroup,
+	arns []string,
+) (*vpclattice.GetTargetGroupOutput, error) {
 	for _, arn := range arns {
 		latticeTg, err := s.awsCloud.Lattice().GetTargetGroup(ctx, &vpclattice.GetTargetGroupInput{
 			TargetGroupIdentifier: &arn,
@@ -458,22 +593,60 @@ func (s *defaultTargetGroupManager) fillDefaultHealthCheckConfig(hc *types.Healt
 	}
 }
 
+// generatedTgName matches the names model.GenerateTgName gives target groups:
+// k8s-<namespace>-<service>-<10 random lowercase letters>.
+var generatedTgName = regexp.MustCompile(`^k8s-[a-z0-9-]+-[a-z0-9-]+-[a-z]{10}$`)
+
+// findSvcExportTG returns the id of the first target group, in ListTargetGroups
+// order, that was created for the imported service's ServiceExport and matches
+// the import's cluster and VPC when they are set.
+//
+// Tags are read only for target groups whose summary can match. The VPC is
+// checked on the summary. A target group with a generated name can match only
+// when the name starts with the imported service's prefix: the controller names
+// each target group from the same service name and namespace it writes to its
+// tags, and never changes those tags. Target groups named any other way are
+// always read, so target groups created outside the controller are still found.
 func (s *defaultTargetGroupManager) findSvcExportTG(ctx context.Context, svcImportTg model.SvcImportTargetGroup) (string, error) {
-	tgs, err := s.List(ctx)
+	notFound := errors.New("target group for service import could not be found")
+	tgs, err := s.awsCloud.Lattice().ListTargetGroupsAsList(ctx, &vpclattice.ListTargetGroupsInput{})
 	if err != nil {
 		return "", err
 	}
+	namePrefix := model.TgNamePrefix(model.TargetGroupSpec{
+		TargetGroupTagFields: model.TargetGroupTagFields{
+			K8SServiceName:      svcImportTg.K8SServiceName,
+			K8SServiceNamespace: svcImportTg.K8SServiceNamespace,
+		},
+	}) + "-"
+	var candidates []types.TargetGroupSummary
 	for _, tg := range tgs {
-		tgTags := model.TGTagFieldsFromTags(tg.tags)
+		vpcMatch := (svcImportTg.VpcId == "") || (svcImportTg.VpcId == aws.ToString(tg.VpcIdentifier))
+		name := aws.ToString(tg.Name)
+		if vpcMatch && (strings.HasPrefix(name, namePrefix) || !generatedTgName.MatchString(name)) {
+			candidates = append(candidates, tg)
+		}
+	}
+	if len(candidates) == 0 {
+		return "", notFound
+	}
+	arns := utils.SliceMap(candidates, func(tg types.TargetGroupSummary) string {
+		return aws.ToString(tg.Arn)
+	})
+	tagsByArn, err := s.awsCloud.Tagging().GetTagsForArns(ctx, arns)
+	if err != nil {
+		return "", err
+	}
+	for _, tg := range candidates {
+		tgTags := model.TGTagFieldsFromTags(tagsByArn[aws.ToString(tg.Arn)])
 		svcMatch := tgTags.IsSourceTypeServiceExport() && (tgTags.K8SServiceName == svcImportTg.K8SServiceName) &&
 			(tgTags.K8SServiceNamespace == svcImportTg.K8SServiceNamespace)
 		clusterMatch := (svcImportTg.K8SClusterName == "") || (tgTags.K8SClusterName == svcImportTg.K8SClusterName)
-		vpcMatch := (svcImportTg.VpcId == "") || (svcImportTg.VpcId == aws.ToString(tg.tgSummary.VpcIdentifier))
-		if svcMatch && clusterMatch && vpcMatch {
-			return *tg.tgSummary.Id, nil
+		if svcMatch && clusterMatch {
+			return aws.ToString(tg.Id), nil
 		}
 	}
-	return "", errors.New("target group for service import could not be found")
+	return "", notFound
 }
 
 // ResolveRuleTgIds populates all target group ids in the rule's actions

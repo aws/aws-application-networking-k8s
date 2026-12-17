@@ -8,7 +8,7 @@ With `GRPCRoute`, you can ensure that your gRPC traffic is directed to the appro
 Kubernetes environment.
 
 For a detailed reference on `GRPCRoute` from the Gateway API, please check the official
-[Gateway API documentation](https://gateway-api.sigs.k8s.io/reference/spec/#gateway.networking.k8s.io/v1.GRPCRoute).
+[Gateway API documentation](https://gateway-api.sigs.k8s.io/reference/api-spec/main/spec/#grpcroute).
 
 ## Setting up a HelloWorld gRPC Server
 
@@ -122,6 +122,8 @@ You can route gRPC traffic to services running in other clusters using `ServiceE
    kind: ServiceExport
    metadata:
      name: greeter-grpc-server
+     annotations:
+       application-networking.k8s.aws/federation: amazon-vpc-lattice
    spec:
      exportedPorts:
      - port: 50051
@@ -138,7 +140,11 @@ You can route gRPC traffic to services running in other clusters using `ServiceE
      name: greeter-grpc-server
      annotations:
        application-networking.k8s.aws/aws-eks-cluster-name: "exporting-cluster-name"
-   spec: {}
+   spec:
+     type: ClusterSetIP
+     ports:
+       - port: 50051
+         protocol: TCP
    ```
 
 2. *Create a GRPCRoute* referencing the ServiceImport:

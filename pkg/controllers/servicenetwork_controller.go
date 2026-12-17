@@ -36,7 +36,6 @@ import (
 	"github.com/aws/aws-application-networking-k8s/pkg/controllers/predicates"
 	deploy "github.com/aws/aws-application-networking-k8s/pkg/deploy/lattice"
 	"github.com/aws/aws-application-networking-k8s/pkg/k8s"
-	lattice_runtime "github.com/aws/aws-application-networking-k8s/pkg/runtime"
 	"github.com/aws/aws-application-networking-k8s/pkg/utils"
 	"github.com/aws/aws-application-networking-k8s/pkg/utils/gwlog"
 )
@@ -85,10 +84,7 @@ func (r *serviceNetworkReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 	}()
 
 	recErr := r.reconcile(ctx, req)
-	if recErr != nil {
-		r.log.Infow(ctx, "reconcile error", "name", req.Name, "message", recErr.Error())
-	}
-	res, retryErr := lattice_runtime.HandleReconcileError(recErr)
+	res, retryErr := handleReconcileError(ctx, r.log, req.Name, recErr)
 	if res.RequeueAfter != 0 {
 		r.log.Infow(ctx, "requeue request", "name", req.Name, "requeueAfter", res.RequeueAfter)
 	} else if retryErr != nil && !errors.Is(retryErr, reconcile.TerminalError(nil)) {
@@ -148,8 +144,14 @@ func (r *serviceNetworkReconciler) reconcileDelete(ctx context.Context, sn *anv1
 	}
 	for i := range gwList.Items {
 		gw := &gwList.Items[i]
-		if gw.Name == sn.Name && gw.DeletionTimestamp.IsZero() &&
-			k8s.IsControlledByLatticeGatewayController(ctx, r.client, gw) {
+		if gw.Name != sn.Name || !gw.DeletionTimestamp.IsZero() {
+			continue
+		}
+		controlled, err := k8s.IsControlledByLatticeGatewayController(ctx, r.client, gw)
+		if err != nil {
+			return err
+		}
+		if controlled {
 			msg := fmt.Sprintf("Cannot delete: Gateway %s/%s still references this service network", gw.Namespace, gw.Name)
 			r.updateStatus(ctx, sn, metav1.ConditionFalse, "DeleteBlocked", msg, sn.Status.ServiceNetworkARN, sn.Status.ServiceNetworkID)
 			return errors.New(msg)

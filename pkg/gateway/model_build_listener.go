@@ -44,7 +44,12 @@ func (t *latticeServiceModelBuildTask) findGateway(ctx context.Context) (*gwv1.G
 			t.log.Infof(ctx, "Ignoring route %s because failed to get gateway %s: %v", t.route.Name(), parentRef.Name, err)
 			continue
 		}
-		if k8s.IsControlledByLatticeGatewayController(ctx, t.client, gw) {
+		controlled, err := k8s.IsControlledByLatticeGatewayController(ctx, t.client, gw)
+		if err != nil {
+			t.log.Infof(ctx, "Ignoring route %s because failed to get gatewayclass for gateway %s: %v", t.route.Name(), parentRef.Name, err)
+			continue
+		}
+		if controlled {
 			return gw, nil
 		}
 		fails = append(fails, gwName.String())
@@ -84,23 +89,12 @@ func (t *latticeServiceModelBuildTask) buildListeners(ctx context.Context, stack
 		}
 
 		// Find all gateway listeners that match this parentRef
-		for _, gwListener := range gw.Spec.Listeners {
-			if parentRef.Port != nil && *parentRef.Port != gwListener.Port {
-				continue
-			}
-			if parentRef.SectionName != nil && *parentRef.SectionName != gwListener.Name {
-				continue
-			}
+		matched, err := t.matchedListeners(ctx, gw, parentRef)
+		if err != nil {
+			return err
+		}
 
-			allowed, err := core.IsRouteAllowedByListener(ctx, t.client, t.route, gw, gwListener)
-			if err != nil {
-				return fmt.Errorf("error checking allowedRoutes policy for listener %s: %w", gwListener.Name, err)
-			}
-			if !allowed {
-				t.log.Debugf(ctx, "Skipping listener %s due to allowedRoutes policy", gwListener.Name)
-				continue
-			}
-
+		for _, gwListener := range matched {
 			protocol := string(gwListener.Protocol)
 			if isTLSPassthroughGatewayListener(&gwListener) {
 				t.log.Debugf(ctx, "Found TLS passthrough listener %s", gwListener.Name)
@@ -120,6 +114,12 @@ func (t *latticeServiceModelBuildTask) buildListeners(ctx context.Context, stack
 		defaultAction, err := t.getListenerDefaultAction(ctx, listenerConfig.Protocol)
 		if err != nil {
 			return err
+		}
+		if defaultAction == nil {
+			// TLS passthrough can only forward, so drop the listener rather than reach a blocked backend.
+			t.log.Infof(ctx, "TLSRoute %s/%s has no valid backendRef, not creating listener %s",
+				t.route.Namespace(), t.route.Name(), listenerConfig.Name)
+			continue
 		}
 
 		spec := model.ListenerSpec{
@@ -162,10 +162,51 @@ func (t *latticeServiceModelBuildTask) getListenerDefaultAction(ctx context.Cont
 	if err != nil {
 		return nil, err
 	}
+	if !hasValidTargetGroup(ruleTgList) {
+		return nil, nil
+	}
 
 	return &model.DefaultAction{
 		Forward: &model.RuleAction{
 			TargetGroups: ruleTgList,
 		},
 	}, nil
+}
+
+func hasValidTargetGroup(tgs []*model.RuleTargetGroup) bool {
+	for _, tg := range tgs {
+		if tg.StackTargetGroupId != model.InvalidBackendRefTgId {
+			return true
+		}
+	}
+	return false
+}
+
+// matchedListeners returns the Gateway listeners that a parentRef matches,
+// using the standard Gateway API matching logic: port filter, sectionName filter,
+// and IsRouteAllowedByListener (route kind, hostname intersection, allowedRoutes policy).
+func (t *latticeServiceModelBuildTask) matchedListeners(
+	ctx context.Context, gw *gwv1.Gateway, parentRef gwv1.ParentReference,
+) ([]gwv1.Listener, error) {
+	var matched []gwv1.Listener
+	for _, gwListener := range gw.Spec.Listeners {
+		if parentRef.Port != nil && *parentRef.Port != gwListener.Port {
+			continue
+		}
+		if parentRef.SectionName != nil && *parentRef.SectionName != gwListener.Name {
+			continue
+		}
+
+		allowed, err := core.IsRouteAllowedByListener(ctx, t.client, t.route, gw, gwListener)
+		if err != nil {
+			return nil, fmt.Errorf("error checking allowedRoutes policy for listener %s: %w", gwListener.Name, err)
+		}
+		if !allowed {
+			t.log.Debugf(ctx, "Skipping listener %s due to allowedRoutes policy", gwListener.Name)
+			continue
+		}
+
+		matched = append(matched, gwListener)
+	}
+	return matched, nil
 }
