@@ -177,21 +177,7 @@ func (d *defaultListenerManager) getLatticeListenerDefaultAction(ctx context.Con
 		}
 	}
 
-	var latticeTGs []types.WeightedTargetGroup
-	for _, modelTg := range stackListener.Spec.DefaultAction.Forward.TargetGroups {
-		// skip any invalid TGs - eventually VPC Lattice may support weighted fixed response
-		// and this logic can be more in line with the spec
-		if modelTg.LatticeTgId == model.InvalidBackendRefTgId {
-			continue
-		}
-		weight := int32(modelTg.Weight)
-		latticeTG := types.WeightedTargetGroup{
-			TargetGroupIdentifier: aws.String(modelTg.LatticeTgId),
-			Weight:                &weight,
-		}
-		latticeTGs = append(latticeTGs, latticeTG)
-	}
-
+	latticeTGs := buildWeightedTargetGroups(stackListener.Spec.DefaultAction.Forward.TargetGroups)
 	d.log.Debugf(ctx, "DefaultAction Forward target groups: %v", latticeTGs)
 	return &types.RuleActionMemberForward{
 		Value: types.ForwardAction{
