@@ -1956,7 +1956,7 @@ Fine-grained authorization policies that can be used to define access to service
 <h2 id="limitations">Limitations<a class="headerlink" href="#limitations" title="Permanent link">&para;</a></h2>
 <p>For those already familiar with the reference implementation of <a href="https://gateway-api.sigs.k8s.io/">Kubernetes Gateway API</a>, the API generally serves two purposes: enabling routing for both North-South (Ingress) and also East-West (Mesh) traffic.  </p>
 <p>The Amazon VPC Lattice Gateway API Controller is currently focused only on East-West (Mesh) traffic through VPC Lattice.</p>
-<p>Many users will expect North-South (Ingress) ALB/NLB-type features. This is available (still using the v1 Ingress spec) from the <a href="https://github.com/kubernetes-sigs/aws-load-balancer-controller">AWS Load Balancer Controller</a></p>
+<p>Many users will expect North-South (Ingress) ALB/NLB-type features. These are available from the <a href="https://github.com/kubernetes-sigs/aws-load-balancer-controller">AWS Load Balancer Controller</a>, using either the Kubernetes Ingress API or the <a href="https://kubernetes-sigs.github.io/aws-load-balancer-controller/latest/guide/gateway/gateway/">Gateway API</a>.</p>
 <h2 id="relationship-between-vpc-lattice-and-kubernetes">Relationship between VPC Lattice and Kubernetes<a class="headerlink" href="#relationship-between-vpc-lattice-and-kubernetes" title="Permanent link">&para;</a></h2>
 <p>As a Kubernetes user, you can have a very Kubernetes-native experience using the VPC Lattice APIs.
 The following figure illustrates how VPC Lattice objects connect to <a href="https://gateway-api.sigs.k8s.io/">Kubernetes Gateway API</a> objects:</p>
