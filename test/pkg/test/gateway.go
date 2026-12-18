@@ -12,9 +12,6 @@ func (env *Framework) NewGateway(name string, namespace string) *gwv1.Gateway {
 			ObjectMeta: metav1.ObjectMeta{
 				Name:      name,
 				Namespace: namespace,
-				Annotations: map[string]string{
-					"application-networking.k8s.aws/lattice-vpc-association": "true",
-				},
 			},
 			Spec: gwv1.GatewaySpec{
 				GatewayClassName: "amazon-vpc-lattice",
