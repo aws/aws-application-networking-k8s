@@ -3,6 +3,7 @@ package lattice
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -708,6 +709,68 @@ func Test_defaultServiceNetworkManager_CreateOrUpdate_SnExists_SnvaExists_Cannot
 	assert.Equal(t, err, updateSNVAError)
 }
 
+func Test_UpsertVpcAssociation_UpdateConflictException_StaysTransient(t *testing.T) {
+	securityGroupIds := []string{"sg-123456789", "sg-987654321"}
+	snId := "sn-12345678912345678"
+	snArn := "arn:aws:vpc-lattice:region:account-id:servicenetwork/sn-12345678912345678"
+	snvaArn := "arn:aws:vpc-lattice:region:account-id:servicenetworkvpcassociation/snva-12345678912345678"
+	name := "test"
+	item := types.ServiceNetworkSummary{
+		Arn:  &snArn,
+		Id:   &snId,
+		Name: &name,
+	}
+
+	status := types.ServiceNetworkVpcAssociationStatusActive
+	items := types.ServiceNetworkVpcAssociationSummary{
+		ServiceNetworkArn:  &snArn,
+		ServiceNetworkId:   &snId,
+		ServiceNetworkName: &snId,
+		Status:             status,
+		VpcId:              &config.VpcID,
+		Arn:                &snvaArn,
+	}
+	statusServiceNetworkVPCOutput := []types.ServiceNetworkVpcAssociationSummary{items}
+
+	c := gomock.NewController(t)
+	defer c.Finish()
+	ctx := context.TODO()
+	mockLattice := mocks.NewMockLattice(c)
+	mockTagging := mocks.NewMockTagging(c)
+	cloud := pkg_aws.NewDefaultCloudWithTagging(mockLattice, mockTagging, TestCloudConfig)
+	mockLattice.EXPECT().FindServiceNetwork(ctx, gomock.Any()).Return(
+		&mocks.ServiceNetworkInfo{
+			SvcNetwork: item,
+			Tags:       nil,
+		}, nil)
+	mockLattice.EXPECT().GetServiceNetworkVpcAssociation(ctx, gomock.Any()).Return(&vpclattice.GetServiceNetworkVpcAssociationOutput{
+		Arn:                &snvaArn,
+		ServiceNetworkArn:  &snArn,
+		ServiceNetworkId:   &snId,
+		ServiceNetworkName: &name,
+		Status:             types.ServiceNetworkVpcAssociationStatusActive,
+		VpcId:              &config.VpcID,
+		SecurityGroupIds:   securityGroupIds,
+	}, nil)
+	mockLattice.EXPECT().ListServiceNetworkVpcAssociationsAsList(ctx, gomock.Any()).Return(statusServiceNetworkVPCOutput, nil)
+	mockLattice.EXPECT().ListTagsForResource(ctx, gomock.Any()).Return(&vpclattice.ListTagsForResourceOutput{
+		Tags: cloud.DefaultTags(),
+	}, nil)
+
+	mockTagging.EXPECT().UpdateTags(ctx, snvaArn, gomock.Any(), nil).Return(nil)
+
+	mockLattice.EXPECT().CreateServiceNetworkServiceAssociation(ctx, gomock.Any()).Times(0)
+	updateSNVAError := fmt.Errorf("operation error VPC Lattice: UpdateServiceNetworkVpcAssociation: %w", &types.ConflictException{Message: aws.String("Invalid resource status for this operation, status: UPDATE_IN_PROGRESS.")})
+	mockLattice.EXPECT().UpdateServiceNetworkVpcAssociation(ctx, gomock.Any()).Return(&vpclattice.UpdateServiceNetworkVpcAssociationOutput{}, updateSNVAError)
+
+	snMgr := NewDefaultServiceNetworkManager(gwlog.FallbackLogger, cloud)
+	_, err := snMgr.UpsertVpcAssociation(ctx, name, VpcAssociationRequest{SecurityGroupIds: []string{}})
+
+	var ce *types.ConflictException
+	assert.True(t, errors.As(err, &ce))
+	assert.False(t, mocks.IsConflictError(err))
+}
+
 func Test_UpsertVpcAssociation_WithAdditionalTags_ExistingAssociation(t *testing.T) {
 	securityGroupIds := []string{"sg-123456789", "sg-987654321"}
 	snId := "sn-12345678912345678"
@@ -1056,4 +1119,86 @@ func Test_Delete_ConflictException(t *testing.T) {
 
 	assert.NotNil(t, err)
 	assert.Contains(t, err.Error(), "ConflictException")
+}
+
+// Lattice returns the same message whether the existing association is CREATE_IN_PROGRESS, ACTIVE or DELETE_IN_PROGRESS.
+func Test_UpsertVpcAssociation_ConflictException(t *testing.T) {
+	snId := "sn-12345678912345678"
+	snArn := "arn:aws:vpc-lattice:us-west-2:123456789012:servicenetwork/sn-12345678912345678"
+	name := "test-sn"
+	latticeMsg := "VPC has already been associated to a service network."
+	holder := func(id, holderName string, status types.ServiceNetworkVpcAssociationStatus) types.ServiceNetworkVpcAssociationSummary {
+		return types.ServiceNetworkVpcAssociationSummary{ServiceNetworkId: aws.String(id), ServiceNetworkName: aws.String(holderName), Status: status}
+	}
+
+	tests := []struct {
+		name         string
+		holders      []types.ServiceNetworkVpcAssociationSummary
+		listErr      error
+		wantConflict bool
+		wantContains []string
+	}{
+		{
+			name:         "other service network holds the VPC",
+			holders:      []types.ServiceNetworkVpcAssociationSummary{holder("sn-other", "other-sn", types.ServiceNetworkVpcAssociationStatusActive)},
+			wantConflict: true,
+			wantContains: []string{latticeMsg, "associated with service network other-sn", "VPC endpoints of type Service Network"},
+		},
+		{
+			name:         "holder without a name is reported by id",
+			holders:      []types.ServiceNetworkVpcAssociationSummary{holder("sn-other", "", types.ServiceNetworkVpcAssociationStatusActive)},
+			wantConflict: true,
+			wantContains: []string{"associated with service network sn-other"},
+		},
+		{
+			name:         "other association is being deleted",
+			holders:      []types.ServiceNetworkVpcAssociationSummary{holder("sn-other", "other-sn", types.ServiceNetworkVpcAssociationStatusDeleteInProgress)},
+			wantContains: []string{"other-sn", "DELETE_IN_PROGRESS"},
+		},
+		{
+			name:         "association for this service network already exists",
+			holders:      []types.ServiceNetworkVpcAssociationSummary{holder(snId, name, types.ServiceNetworkVpcAssociationStatusCreateInProgress)},
+			wantContains: []string{name, "CREATE_IN_PROGRESS"},
+		},
+		{
+			name:         "holder lookup fails",
+			listErr:      errors.New("throttled"),
+			wantConflict: true,
+			wantContains: []string{latticeMsg, "VPC endpoints of type Service Network"},
+		},
+		{
+			name:         "no holder found",
+			wantConflict: true,
+			wantContains: []string{latticeMsg, "VPC endpoints of type Service Network"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := gomock.NewController(t)
+			defer c.Finish()
+			ctx := context.TODO()
+			mockLattice := mocks.NewMockLattice(c)
+			cloud := pkg_aws.NewDefaultCloud(mockLattice, TestCloudConfig)
+
+			mockLattice.EXPECT().FindServiceNetwork(ctx, gomock.Any()).Return(
+				&mocks.ServiceNetworkInfo{SvcNetwork: types.ServiceNetworkSummary{Arn: &snArn, Id: &snId, Name: &name}}, nil)
+			gomock.InOrder(
+				mockLattice.EXPECT().ListServiceNetworkVpcAssociationsAsList(ctx, gomock.Any()).Return([]types.ServiceNetworkVpcAssociationSummary{}, nil),
+				mockLattice.EXPECT().ListServiceNetworkVpcAssociationsAsList(ctx, &vpclattice.ListServiceNetworkVpcAssociationsInput{VpcIdentifier: &config.VpcID}).Return(tt.holders, tt.listErr),
+			)
+			mockLattice.EXPECT().CreateServiceNetworkVpcAssociation(ctx, gomock.Any()).Return(
+				nil, fmt.Errorf("operation error VPC Lattice: CreateServiceNetworkVpcAssociation: %w", &types.ConflictException{Message: aws.String(latticeMsg)}))
+
+			snMgr := NewDefaultServiceNetworkManager(gwlog.FallbackLogger, cloud)
+			_, err := snMgr.UpsertVpcAssociation(ctx, name, VpcAssociationRequest{})
+
+			assert.Error(t, err)
+			assert.Equal(t, tt.wantConflict, mocks.IsConflictError(err))
+			var retryErr *lattice_runtime.RequeueNeededAfter
+			assert.Equal(t, !tt.wantConflict, errors.As(err, &retryErr))
+			for _, want := range tt.wantContains {
+				assert.Contains(t, err.Error(), want)
+			}
+		})
+	}
 }

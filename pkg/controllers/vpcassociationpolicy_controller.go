@@ -45,6 +45,8 @@ const (
 	// foreignDnsMismatchRecheckInterval is how often a reported mismatch is compared again: fixing the
 	// association out of band changes nothing in Kubernetes, so no watch would trigger a reconcile.
 	foreignDnsMismatchRecheckInterval = time.Minute
+
+	conflictRecheckInterval = 5 * time.Minute
 )
 
 type vpcAssociationPolicyReconciler struct {
@@ -143,11 +145,10 @@ func (c *vpcAssociationPolicyReconciler) reconcile(ctx context.Context, req ctrl
 }
 
 func (c *vpcAssociationPolicyReconciler) upsert(ctx context.Context, k8sPolicy *anv1alpha1.VpcAssociationPolicy) error {
-	reason, err := c.ph.ValidateAndUpdateCondition(ctx, k8sPolicy)
-	if err != nil {
-		return err
-	}
-	if reason != policy.ReasonAccepted {
+	if reason, msg := c.ph.Validate(ctx, k8sPolicy); reason != policy.ReasonAccepted {
+		if err := c.ph.UpdateAcceptedCondition(ctx, k8sPolicy, reason, msg); err != nil {
+			return err
+		}
 		return c.setNotAccepted(ctx, k8sPolicy, reason)
 	}
 	if err := c.finalizerManager.AddFinalizers(ctx, k8sPolicy, finalizer); err != nil {
@@ -161,6 +162,12 @@ func (c *vpcAssociationPolicyReconciler) upsert(ctx context.Context, k8sPolicy *
 		Dns:              dnsConfigFromSpec(k8sPolicy.Spec),
 	}
 	res, err := c.manager.UpsertVpcAssociation(ctx, snName, req)
+	if services.IsConflictError(err) {
+		return c.handleConflict(ctx, k8sPolicy, err)
+	}
+	if acceptErr := c.ph.UpdateAcceptedCondition(ctx, k8sPolicy, policy.ReasonAccepted, ""); acceptErr != nil {
+		return acceptErr
+	}
 	if err != nil {
 		return c.setProgrammedFromError(ctx, k8sPolicy, err, "Waiting for the VPC association to become active")
 	}
@@ -183,6 +190,15 @@ func (c *vpcAssociationPolicyReconciler) upsert(ctx context.Context, k8sPolicy *
 		msg = fmt.Sprintf("VPC association %s is active; security groups and tags of associations on RAM-shared service networks are not managed by the controller", res.Arn)
 	}
 	return c.setProgrammed(ctx, k8sPolicy, metav1.ConditionTrue, anv1alpha1.VpcAssociationPolicyReasonProgrammed, msg, "")
+}
+
+func (c *vpcAssociationPolicyReconciler) handleConflict(ctx context.Context, k8sPolicy *anv1alpha1.VpcAssociationPolicy, conflictErr error) error {
+	if err := c.ph.UpdateAcceptedCondition(ctx, k8sPolicy, policy.ReasonConflicted, conflictErr.Error()); err != nil {
+		return err
+	}
+	_ = c.setProgrammedFromError(ctx, k8sPolicy, conflictErr, "")
+	// the conflict can clear without any Kubernetes event, for example when the other association finishes deleting
+	return lattice_runtime.NewRequeueNeededAfter(conflictErr.Error(), conflictRecheckInterval)
 }
 
 // disassociate handles spec.associateWithVpc=false.

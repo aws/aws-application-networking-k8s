@@ -10,7 +10,7 @@ const (
 	VpcAssociationPolicyKind = "VpcAssociationPolicy"
 
 	// VpcAssociationPolicyConditionProgrammed reports whether the VPC association is active and matches
-	// the policy. Accepted keeps its Gateway API meaning: the targetRef is valid.
+	// the policy. Accepted keeps its Gateway API meaning: the targetRef is valid and nothing conflicts.
 	VpcAssociationPolicyConditionProgrammed gwv1.PolicyConditionType = "Programmed"
 	// Programmed=True: the association is active and matches, or AssociateWithVpc is false.
 	VpcAssociationPolicyReasonProgrammed gwv1.PolicyConditionReason = "Programmed"
