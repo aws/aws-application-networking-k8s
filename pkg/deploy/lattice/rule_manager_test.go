@@ -376,6 +376,54 @@ func Test_CreateWithTempPriority(t *testing.T) {
 	assert.Equal(t, int64(expectedPriority), ruleStatus.Priority)
 }
 
+func Test_NextAvailablePriority(t *testing.T) {
+	rulesAt := func(priorities ...int32) []*vpclattice.GetRuleOutput {
+		var rules []*vpclattice.GetRuleOutput
+		for _, p := range priorities {
+			rules = append(rules, &vpclattice.GetRuleOutput{Priority: aws.Int32(p)})
+		}
+		return rules
+	}
+	firstN := func(n int32) []int32 {
+		var ps []int32
+		for p := int32(1); p <= n; p++ {
+			ps = append(ps, p)
+		}
+		return ps
+	}
+
+	tests := []struct {
+		name      string
+		rules     []*vpclattice.GetRuleOutput
+		expected  int64
+		expectErr bool
+	}{
+		{name: "no rules", rules: nil, expected: 1},
+		{name: "rules above 100", rules: rulesAt(1, 200, 2000), expected: 2},
+		{name: "1 to 100 taken", rules: rulesAt(firstN(100)...), expected: 101},
+		{
+			name:     "default rule ignored",
+			rules:    append(rulesAt(1), &vpclattice.GetRuleOutput{IsDefault: aws.Bool(true), Priority: aws.Int32(2)}),
+			expected: 2,
+		},
+		{name: "out of range priority ignored", rules: rulesAt(0, 1, 2001), expected: 2},
+		{name: "all taken", rules: rulesAt(firstN(model.MaxRulePriority)...), expectErr: true},
+	}
+
+	rm := NewRuleManager(gwlog.FallbackLogger, nil)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			p, err := rm.nextAvailablePriority(tt.rules)
+			if tt.expectErr {
+				assert.Error(t, err)
+				return
+			}
+			assert.NoError(t, err)
+			assert.Equal(t, tt.expected, p)
+		})
+	}
+}
+
 func Test_UpdatePriorities(t *testing.T) {
 	c := gomock.NewController(t)
 	defer c.Finish()

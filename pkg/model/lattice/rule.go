@@ -16,7 +16,7 @@ type Rule struct {
 }
 
 const (
-	MaxRulePriority                          = 100
+	MaxRulePriority                          = 2000
 	InvalidBackendRefTgId                    = "INVALID"
 	DefaultActionFixedResponseStatusCode     = 404
 	InvalidBackendRefFixedResponseStatusCode = 500

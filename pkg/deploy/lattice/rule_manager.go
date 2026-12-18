@@ -352,8 +352,11 @@ func (r *defaultRuleManager) nextAvailablePriority(latticeRules []*vpclattice.Ge
 		if lr.IsDefault != nil && aws.ToBool(lr.IsDefault) {
 			continue
 		}
-		// priority range is 1 -> 100
-		priorities[aws.ToInt32(lr.Priority)-1] = true
+		p := aws.ToInt32(lr.Priority)
+		if p < 1 || p > model.MaxRulePriority {
+			continue
+		}
+		priorities[p-1] = true
 	}
 
 	for i := 0; i < model.MaxRulePriority; i++ {
