@@ -111,6 +111,20 @@ The Helm chart sets this value to "false" by default.
 
 ---
 
+#### `DISABLE_CONTROLLER_ID_USER_AGENT`
+
+**Type:** *string*
+
+**Default:** ""
+
+By default, the controller adds a `controller-id/<id>` token to the user agent of its AWS API calls so the number of running controllers can be counted. The ID is the first 16 hex characters of a SHA-256 hash of the `kube-system` namespace UID. It is stable for the life of the cluster and contains no account, cluster name or other identifying information. The controller needs `get` on the `kube-system` namespace, which the cluster-scoped install already grants. Namespace-scoped installs (`installScope: namespace`) can't read it, so they log a warning and send no token. If the lookup fails for any reason, the token is omitted.
+
+When set as "true", the token is not sent. The existing `amazon-vpc-lattice-gateway-api-controller/<version>` user agent is unaffected.
+
+The Helm chart sets this value to "false" by default.
+
+---
+
 #### `ROUTE_MAX_CONCURRENT_RECONCILES`
 
 **Type:** *int*
