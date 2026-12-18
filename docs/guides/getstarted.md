@@ -9,6 +9,9 @@ Following this guide, you will:
 
 Using these examples as a foundation, see the [Concepts](../concepts/overview.md) section for ways to further configure service-to-service communications.
 
+!!! Note
+    Installing outside the `aws` partition? See [Other AWS partitions](deploy.md) in the deployment guide.
+
 ## Prerequisites
 
 Before proceeding to the next sections, you need to:

@@ -49,7 +49,7 @@ For the additional tags functionality to work properly, the IAM role linked to t
 
 ### How to Ensure You Have These Permissions
 
-The `config/iam/recommended-inline-policy.json` file contains all the required permissions including these tagging permissions.
+The `files/controller-installation/recommended-inline-policy.json` file contains all the required permissions including these tagging permissions.
 
 - **If you are setting up for the first time**: The recommended inline policy already includes all the required permissions.
 - **If you used the setup steps in the [deploy guide](https://www.gateway-api-controller.eks.aws.dev/latest/guides/deploy/#setup)**: You need to update the existing `VPCLatticeControllerIAMPolicy` to include the updated permissions.
