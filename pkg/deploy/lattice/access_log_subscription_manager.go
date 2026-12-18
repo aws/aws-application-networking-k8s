@@ -9,28 +9,28 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/vpclattice"
 	"github.com/aws/aws-sdk-go-v2/service/vpclattice/types"
 
-	an_aws "github.com/aws/aws-application-networking-k8s/pkg/aws"
+	pkg_aws "github.com/aws/aws-application-networking-k8s/pkg/aws"
 	"github.com/aws/aws-application-networking-k8s/pkg/aws/services"
-	"github.com/aws/aws-application-networking-k8s/pkg/model/lattice"
+	model "github.com/aws/aws-application-networking-k8s/pkg/model/lattice"
 	"github.com/aws/aws-application-networking-k8s/pkg/utils/gwlog"
 )
 
 //go:generate mockgen -destination access_log_subscription_manager_mock.go -package lattice github.com/aws/aws-application-networking-k8s/pkg/deploy/lattice AccessLogSubscriptionManager
 
 type AccessLogSubscriptionManager interface {
-	Create(ctx context.Context, accessLogSubscription *lattice.AccessLogSubscription) (*lattice.AccessLogSubscriptionStatus, error)
-	Update(ctx context.Context, accessLogSubscription *lattice.AccessLogSubscription) (*lattice.AccessLogSubscriptionStatus, error)
+	Create(ctx context.Context, accessLogSubscription *model.AccessLogSubscription) (*model.AccessLogSubscriptionStatus, error)
+	Update(ctx context.Context, accessLogSubscription *model.AccessLogSubscription) (*model.AccessLogSubscriptionStatus, error)
 	Delete(ctx context.Context, accessLogSubscriptionArn string) error
 }
 
 type defaultAccessLogSubscriptionManager struct {
 	log   gwlog.Logger
-	cloud an_aws.Cloud
+	cloud pkg_aws.Cloud
 }
 
 func NewAccessLogSubscriptionManager(
 	log gwlog.Logger,
-	cloud an_aws.Cloud,
+	cloud pkg_aws.Cloud,
 ) *defaultAccessLogSubscriptionManager {
 	return &defaultAccessLogSubscriptionManager{
 		log:   log,
@@ -40,8 +40,8 @@ func NewAccessLogSubscriptionManager(
 
 func (m *defaultAccessLogSubscriptionManager) Create(
 	ctx context.Context,
-	accessLogSubscription *lattice.AccessLogSubscription,
-) (*lattice.AccessLogSubscriptionStatus, error) {
+	accessLogSubscription *model.AccessLogSubscription,
+) (*model.AccessLogSubscriptionStatus, error) {
 	vpcLatticeSess := m.cloud.Lattice()
 
 	sourceArn, err := m.getSourceArn(ctx, accessLogSubscription.Spec.SourceType, accessLogSubscription.Spec.SourceName)
@@ -50,7 +50,7 @@ func (m *defaultAccessLogSubscriptionManager) Create(
 	}
 
 	tags := m.cloud.DefaultTagsMergedWith(services.Tags{
-		lattice.AccessLogPolicyTagKey: accessLogSubscription.Spec.ALPNamespacedName.String(),
+		model.AccessLogPolicyTagKey: accessLogSubscription.Spec.ALPNamespacedName.String(),
 	})
 
 	tags = m.cloud.MergeTags(tags, accessLogSubscription.Spec.AdditionalTags)
@@ -63,7 +63,7 @@ func (m *defaultAccessLogSubscriptionManager) Create(
 
 	createALSOutput, err := vpcLatticeSess.CreateAccessLogSubscription(ctx, createALSInput)
 	if err == nil {
-		return &lattice.AccessLogSubscriptionStatus{
+		return &model.AccessLogSubscriptionStatus{
 			Arn: *createALSOutput.Arn,
 		}, nil
 	}
@@ -102,9 +102,9 @@ func (m *defaultAccessLogSubscriptionManager) Create(
 				if err != nil {
 					return nil, err
 				}
-				value, exists := listTagsOutput.Tags[lattice.AccessLogPolicyTagKey]
+				value, exists := listTagsOutput.Tags[model.AccessLogPolicyTagKey]
 				if exists && value == accessLogSubscription.Spec.ALPNamespacedName.String() {
-					return &lattice.AccessLogSubscriptionStatus{
+					return &model.AccessLogSubscriptionStatus{
 						Arn: *als.Arn,
 					}, nil
 				}
@@ -122,8 +122,8 @@ func (m *defaultAccessLogSubscriptionManager) Create(
 
 func (m *defaultAccessLogSubscriptionManager) Update(
 	ctx context.Context,
-	accessLogSubscription *lattice.AccessLogSubscription,
-) (*lattice.AccessLogSubscriptionStatus, error) {
+	accessLogSubscription *model.AccessLogSubscription,
+) (*model.AccessLogSubscriptionStatus, error) {
 	vpcLatticeSess := m.cloud.Lattice()
 
 	// If the source is modified, we need to replace the ALS
@@ -161,7 +161,7 @@ func (m *defaultAccessLogSubscriptionManager) Update(
 		if err != nil {
 			return nil, fmt.Errorf("failed to update tags for access log subscription %s: %w", *getALSOutput.Arn, err)
 		}
-		return &lattice.AccessLogSubscriptionStatus{
+		return &model.AccessLogSubscriptionStatus{
 			Arn: *getALSOutput.Arn,
 		}, nil
 	}
@@ -178,7 +178,7 @@ func (m *defaultAccessLogSubscriptionManager) Update(
 			return nil, fmt.Errorf("failed to update tags for access log subscription %s: %w", *updateALSOutput.Arn, err)
 		}
 
-		return &lattice.AccessLogSubscriptionStatus{
+		return &model.AccessLogSubscriptionStatus{
 			Arn: *updateALSOutput.Arn,
 		}, nil
 	}
@@ -221,19 +221,19 @@ func (m *defaultAccessLogSubscriptionManager) Delete(
 
 func (m *defaultAccessLogSubscriptionManager) getSourceArn(
 	ctx context.Context,
-	sourceType lattice.SourceType,
+	sourceType model.SourceType,
 	sourceName string,
 ) (*string, error) {
 	vpcLatticeSess := m.cloud.Lattice()
 
 	switch sourceType {
-	case lattice.ServiceNetworkSourceType:
+	case model.ServiceNetworkSourceType:
 		serviceNetwork, err := vpcLatticeSess.FindServiceNetwork(ctx, sourceName)
 		if err != nil {
 			return nil, err
 		}
 		return serviceNetwork.SvcNetwork.Arn, nil
-	case lattice.ServiceSourceType:
+	case model.ServiceSourceType:
 		service, err := vpcLatticeSess.FindService(ctx, sourceName)
 		if err != nil {
 			return nil, err
@@ -246,8 +246,8 @@ func (m *defaultAccessLogSubscriptionManager) getSourceArn(
 
 func (m *defaultAccessLogSubscriptionManager) replaceAccessLogSubscription(
 	ctx context.Context,
-	accessLogSubscription *lattice.AccessLogSubscription,
-) (*lattice.AccessLogSubscriptionStatus, error) {
+	accessLogSubscription *model.AccessLogSubscription,
+) (*model.AccessLogSubscriptionStatus, error) {
 	newAlsStatus, err := m.Create(ctx, accessLogSubscription)
 	if err != nil {
 		return nil, err

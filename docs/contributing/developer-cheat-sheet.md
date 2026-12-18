@@ -45,11 +45,13 @@ import (
 For unit tests, this changes slightly for more readability when using the imports strictly for mocking
 ```go
 import (
-  mocks_aws "github.com/aws/aws-application-networking-k8s/pkg/aws"
   mocks "github.com/aws/aws-application-networking-k8s/pkg/aws/services"
   mock_client "github.com/aws/aws-application-networking-k8s/mocks/controller-runtime/client"
 )
 ```
+
+These aliases are enforced by the `importas` linter configured in `.golangci.yaml` and run by `make lint` (part of `make presubmit`).
+When adding a new commonly used import, pick an alias that fits the scheme and add it to the `importas` rules.
 
 ### Service, Service, or Service?
 Similarly, because there is overlap between the Gateway API spec, model types, and Lattice API nouns, it is important to use differentiating names between the types in components where the name could be ambiguous. The safest approach is to use a prefix:

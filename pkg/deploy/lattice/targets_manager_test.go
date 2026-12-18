@@ -13,7 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"go.uber.org/mock/gomock"
 
-	mocks_aws "github.com/aws/aws-application-networking-k8s/pkg/aws"
+	pkg_aws "github.com/aws/aws-application-networking-k8s/pkg/aws"
 	mocks "github.com/aws/aws-application-networking-k8s/pkg/aws/services"
 	"github.com/aws/aws-application-networking-k8s/pkg/model/core"
 	model "github.com/aws/aws-application-networking-k8s/pkg/model/lattice"
@@ -59,7 +59,7 @@ func TestTargetsManager(t *testing.T) {
 	c := gomock.NewController(t)
 	defer c.Finish()
 	ctx := context.TODO()
-	mockCloud := mocks_aws.NewMockCloud(c)
+	mockCloud := pkg_aws.NewMockCloud(c)
 	mockLattice := mocks.NewMockLattice(c)
 	mockCloud.EXPECT().Lattice().Return(mockLattice).AnyTimes()
 

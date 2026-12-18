@@ -18,7 +18,7 @@ package v1alpha1
 
 import (
 	corev1 "k8s.io/api/core/v1"
-	apimachineryv1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 // +genclient
@@ -26,9 +26,9 @@ import (
 
 // ServiceImport describes a service imported from clusters in a ClusterSet.
 type ServiceImport struct {
-	apimachineryv1.TypeMeta `json:",inline"`
+	metav1.TypeMeta `json:",inline"`
 	// +optional
-	apimachineryv1.ObjectMeta `json:"metadata,omitempty"`
+	metav1.ObjectMeta `json:"metadata,omitempty"`
 	// spec defines the behavior of a ServiceImport.
 	// +optional
 	Spec ServiceImportSpec `json:"spec,omitempty"`
@@ -125,10 +125,10 @@ type ClusterStatus struct {
 
 // ServiceImportList represents a list of endpoint slices
 type ServiceImportList struct {
-	apimachineryv1.TypeMeta `json:",inline"`
+	metav1.TypeMeta `json:",inline"`
 	// Standard list metadata.
 	// +optional
-	apimachineryv1.ListMeta `json:"metadata,omitempty"`
+	metav1.ListMeta `json:"metadata,omitempty"`
 	// List of endpoint slices
 	// +listType=set
 	Items []ServiceImport `json:"items"`

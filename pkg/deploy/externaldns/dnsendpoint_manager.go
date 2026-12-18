@@ -13,14 +13,14 @@ import (
 	"sigs.k8s.io/external-dns/endpoint"
 
 	"github.com/aws/aws-application-networking-k8s/pkg/model/core"
-	latticemodel "github.com/aws/aws-application-networking-k8s/pkg/model/lattice"
+	model "github.com/aws/aws-application-networking-k8s/pkg/model/lattice"
 	"github.com/aws/aws-application-networking-k8s/pkg/utils/gwlog"
 )
 
 //go:generate mockgen -destination dnsendpoint_manager_mock.go -package externaldns github.com/aws/aws-application-networking-k8s/pkg/deploy/externaldns DnsEndpointManager
 
 type DnsEndpointManager interface {
-	Create(ctx context.Context, service *latticemodel.Service) error
+	Create(ctx context.Context, service *model.Service) error
 }
 
 type defaultDnsEndpointManager struct {
@@ -35,7 +35,7 @@ func NewDnsEndpointManager(log gwlog.Logger, k8sClient client.Client) *defaultDn
 	}
 }
 
-func (s *defaultDnsEndpointManager) Create(ctx context.Context, service *latticemodel.Service) error {
+func (s *defaultDnsEndpointManager) Create(ctx context.Context, service *model.Service) error {
 	namespacedName := types.NamespacedName{
 		Namespace: service.Spec.RouteNamespace,
 		Name:      service.Spec.RouteName + "-dns",

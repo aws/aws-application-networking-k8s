@@ -1,7 +1,42 @@
 version: "2"
 linters:
+  enable:
+    - importas
   disable:
     - errcheck
+  settings:
+    importas:
+      # Packages listed below must always be imported with their alias.
+      # When adding a new commonly used import, pick an alias that fits
+      # the scheme and add it here.
+      no-unaliased: true
+      alias:
+        - pkg: k8s.io/api/core/v1
+          alias: corev1
+        - pkg: k8s.io/api/discovery/v1
+          alias: discoveryv1
+        - pkg: k8s.io/apimachinery/pkg/apis/meta/v1
+          alias: metav1
+        - pkg: k8s.io/apimachinery/pkg/api/errors
+          alias: apierrors
+        - pkg: k8s.io/client-go/kubernetes/scheme
+          alias: clientgoscheme
+        - pkg: sigs.k8s.io/controller-runtime
+          alias: ctrl
+        - pkg: sigs.k8s.io/gateway-api/apis/v1
+          alias: gwv1
+        - pkg: sigs.k8s.io/gateway-api/apis/v1alpha2
+          alias: gwv1alpha2
+        - pkg: github.com/aws/aws-application-networking-k8s/pkg/apis/applicationnetworking/v1alpha1
+          alias: anv1alpha1
+        - pkg: github.com/aws/aws-application-networking-k8s/pkg/aws
+          alias: pkg_aws
+        - pkg: github.com/aws/aws-application-networking-k8s/pkg/model/lattice
+          alias: model
+        - pkg: github.com/aws/aws-application-networking-k8s/pkg/runtime
+          alias: lattice_runtime
+        - pkg: github.com/aws/aws-application-networking-k8s/mocks/controller-runtime/client
+          alias: mock_client
   exclusions:
     generated: lax
     presets:

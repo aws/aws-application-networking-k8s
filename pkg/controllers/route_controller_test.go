@@ -8,14 +8,14 @@ import (
 
 	mock_client "github.com/aws/aws-application-networking-k8s/mocks/controller-runtime/client"
 	anv1alpha1 "github.com/aws/aws-application-networking-k8s/pkg/apis/applicationnetworking/v1alpha1"
-	aws2 "github.com/aws/aws-application-networking-k8s/pkg/aws"
+	pkg_aws "github.com/aws/aws-application-networking-k8s/pkg/aws"
 	mocks "github.com/aws/aws-application-networking-k8s/pkg/aws/services"
 	"github.com/aws/aws-application-networking-k8s/pkg/config"
 	"github.com/aws/aws-application-networking-k8s/pkg/deploy"
 	"github.com/aws/aws-application-networking-k8s/pkg/gateway"
 	"github.com/aws/aws-application-networking-k8s/pkg/k8s"
 	"github.com/aws/aws-application-networking-k8s/pkg/model/core"
-	latticemodel "github.com/aws/aws-application-networking-k8s/pkg/model/lattice"
+	model "github.com/aws/aws-application-networking-k8s/pkg/model/lattice"
 	"github.com/aws/aws-application-networking-k8s/pkg/utils/gwlog"
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/vpclattice"
@@ -187,13 +187,13 @@ func TestRouteReconciler_ReconcileCreates(t *testing.T) {
 	}
 	k8sClient.Create(ctx, route.DeepCopy())
 
-	mockCloud := aws2.NewMockCloud(c)
+	mockCloud := pkg_aws.NewMockCloud(c)
 	mockLattice := mocks.NewMockLattice(c)
 	mockTagging := mocks.NewMockTagging(c)
 	mockCloud.EXPECT().Lattice().Return(mockLattice).AnyTimes()
 	mockCloud.EXPECT().Tagging().Return(mockTagging).AnyTimes()
 	mockCloud.EXPECT().Config().Return(
-		aws2.CloudConfig{
+		pkg_aws.CloudConfig{
 			VpcId:       config.VpcID,
 			AccountId:   "account-id",
 			Region:      "ep-imagine-1",
@@ -358,7 +358,7 @@ func TestRouteReconciler_UpdateRouteStatusWithServiceInfo(t *testing.T) {
 			client:    k8sClient,
 		}
 
-		svcStatus := &latticemodel.ServiceStatus{
+		svcStatus := &model.ServiceStatus{
 			Arn: "arn:aws:vpc-lattice:us-west-2:123456789012:service/svc-12345",
 			Dns: "test-service.lattice.amazonaws.com",
 		}

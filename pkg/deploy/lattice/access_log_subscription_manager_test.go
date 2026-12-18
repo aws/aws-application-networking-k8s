@@ -11,10 +11,10 @@ import (
 	"go.uber.org/mock/gomock"
 	apitypes "k8s.io/apimachinery/pkg/types"
 
-	an_aws "github.com/aws/aws-application-networking-k8s/pkg/aws"
+	pkg_aws "github.com/aws/aws-application-networking-k8s/pkg/aws"
 	"github.com/aws/aws-application-networking-k8s/pkg/aws/services"
 	"github.com/aws/aws-application-networking-k8s/pkg/model/core"
-	"github.com/aws/aws-application-networking-k8s/pkg/model/lattice"
+	model "github.com/aws/aws-application-networking-k8s/pkg/model/lattice"
 	"github.com/aws/aws-application-networking-k8s/pkg/utils/gwlog"
 )
 
@@ -33,10 +33,10 @@ var accessLogPolicyNamespacedName = apitypes.NamespacedName{
 	Name:      "test-name",
 }
 
-func simpleAccessLogSubscription(eventType core.EventType) *lattice.AccessLogSubscription {
-	return &lattice.AccessLogSubscription{
-		Spec: lattice.AccessLogSubscriptionSpec{
-			SourceType:        lattice.ServiceNetworkSourceType,
+func simpleAccessLogSubscription(eventType core.EventType) *model.AccessLogSubscription {
+	return &model.AccessLogSubscription{
+		Spec: model.AccessLogSubscriptionSpec{
+			SourceType:        model.ServiceNetworkSourceType,
 			SourceName:        sourceName,
 			DestinationArn:    s3DestinationArn,
 			ALPNamespacedName: accessLogPolicyNamespacedName,
@@ -51,9 +51,9 @@ func TestAccessLogSubscriptionManager(t *testing.T) {
 	ctx := context.TODO()
 	mockLattice := services.NewMockLattice(c)
 	mockTagging := services.NewMockTagging(c)
-	cloud := an_aws.NewDefaultCloudWithTagging(mockLattice, mockTagging, TestCloudConfig)
+	cloud := pkg_aws.NewDefaultCloudWithTagging(mockLattice, mockTagging, TestCloudConfig)
 	expectedTags := cloud.DefaultTagsMergedWith(services.Tags{
-		lattice.AccessLogPolicyTagKey: accessLogPolicyNamespacedName.String(),
+		model.AccessLogPolicyTagKey: accessLogPolicyNamespacedName.String(),
 	})
 	serviceNetworkInfo := &services.ServiceNetworkInfo{
 		SvcNetwork: types.ServiceNetworkSummary{
@@ -108,7 +108,7 @@ func TestAccessLogSubscriptionManager(t *testing.T) {
 
 	t.Run("Create_NewALSForService_ReturnsNewALSStatus", func(t *testing.T) {
 		accessLogSubscription := simpleAccessLogSubscription(core.CreateEvent)
-		accessLogSubscription.Spec.SourceType = lattice.ServiceSourceType
+		accessLogSubscription.Spec.SourceType = model.ServiceSourceType
 		findServiceOutput := &types.ServiceSummary{
 			Arn:  aws.String(serviceArn),
 			Name: aws.String(sourceName),
@@ -141,7 +141,7 @@ func TestAccessLogSubscriptionManager(t *testing.T) {
 
 	t.Run("Create_NewALSForDeletedService_ReturnsNotFoundError", func(t *testing.T) {
 		accessLogSubscription := simpleAccessLogSubscription(core.CreateEvent)
-		accessLogSubscription.Spec.SourceType = lattice.ServiceSourceType
+		accessLogSubscription.Spec.SourceType = model.ServiceSourceType
 		findServiceOutput := &types.ServiceSummary{
 			Arn:  aws.String(serviceArn),
 			Name: aws.String(sourceName),
@@ -241,7 +241,7 @@ func TestAccessLogSubscriptionManager(t *testing.T) {
 		}
 		listTagsOutput := &vpclattice.ListTagsForResourceOutput{
 			Tags: services.Tags{
-				lattice.AccessLogPolicyTagKey: "other/policy",
+				model.AccessLogPolicyTagKey: "other/policy",
 			},
 		}
 
@@ -277,7 +277,7 @@ func TestAccessLogSubscriptionManager(t *testing.T) {
 		}
 		listTagsOutput := &vpclattice.ListTagsForResourceOutput{
 			Tags: services.Tags{
-				lattice.AccessLogPolicyTagKey: accessLogPolicyNamespacedName.String(),
+				model.AccessLogPolicyTagKey: accessLogPolicyNamespacedName.String(),
 			},
 		}
 
@@ -306,7 +306,7 @@ func TestAccessLogSubscriptionManager(t *testing.T) {
 
 	t.Run("Create_NewAccessLogSubscriptionForMissingService_ReturnsNotFoundError", func(t *testing.T) {
 		accessLogSubscription := simpleAccessLogSubscription(core.CreateEvent)
-		accessLogSubscription.Spec.SourceType = lattice.ServiceSourceType
+		accessLogSubscription.Spec.SourceType = model.ServiceSourceType
 		notFoundErr := services.NewNotFoundError("", "")
 
 		mockLattice.EXPECT().FindService(ctx, sourceName).Return(nil, notFoundErr)
@@ -323,7 +323,7 @@ func TestAccessLogSubscriptionManager(t *testing.T) {
 		// tags. This avoids a redundant mutation call on every reconcile when
 		// nothing has drifted.
 		accessLogSubscription := simpleAccessLogSubscription(core.UpdateEvent)
-		accessLogSubscription.Status = &lattice.AccessLogSubscriptionStatus{
+		accessLogSubscription.Status = &model.AccessLogSubscriptionStatus{
 			Arn: accessLogSubscriptionArn,
 		}
 
@@ -343,7 +343,7 @@ func TestAccessLogSubscriptionManager(t *testing.T) {
 		// Live destination differs from desired: UpdateAccessLogSubscription
 		// must be called.
 		accessLogSubscription := simpleAccessLogSubscription(core.UpdateEvent)
-		accessLogSubscription.Status = &lattice.AccessLogSubscriptionStatus{
+		accessLogSubscription.Status = &model.AccessLogSubscriptionStatus{
 			Arn: accessLogSubscriptionArn,
 		}
 		driftedGetALSOutput := &vpclattice.GetAccessLogSubscriptionOutput{
@@ -367,7 +367,7 @@ func TestAccessLogSubscriptionManager(t *testing.T) {
 	t.Run("Update_ALSWithDifferentDestinationType_CreatesNewALSThenDeletesOldALSAndReturnsNewALSStatus", func(t *testing.T) {
 		newAccessLogSubscriptionArn := accessLogSubscriptionArn + "new"
 		accessLogSubscription := simpleAccessLogSubscription(core.UpdateEvent)
-		accessLogSubscription.Status = &lattice.AccessLogSubscriptionStatus{
+		accessLogSubscription.Status = &model.AccessLogSubscriptionStatus{
 			Arn: accessLogSubscriptionArn,
 		}
 		// Live destination differs from desired so the diff check passes
@@ -404,7 +404,7 @@ func TestAccessLogSubscriptionManager(t *testing.T) {
 		newSourceName := sourceName + "new"
 		accessLogSubscription := simpleAccessLogSubscription(core.UpdateEvent)
 		accessLogSubscription.Spec.SourceName = newSourceName
-		accessLogSubscription.Status = &lattice.AccessLogSubscriptionStatus{
+		accessLogSubscription.Status = &model.AccessLogSubscriptionStatus{
 			Arn: accessLogSubscriptionArn,
 		}
 		serviceNetworkInfo := &services.ServiceNetworkInfo{
@@ -437,7 +437,7 @@ func TestAccessLogSubscriptionManager(t *testing.T) {
 	t.Run("Update_ALSDoesNotExistOnGet_CreatesNewALS", func(t *testing.T) {
 		newAccessLogSubscriptionArn := accessLogSubscriptionArn + "new"
 		accessLogSubscription := simpleAccessLogSubscription(core.UpdateEvent)
-		accessLogSubscription.Status = &lattice.AccessLogSubscriptionStatus{
+		accessLogSubscription.Status = &model.AccessLogSubscriptionStatus{
 			Arn: accessLogSubscriptionArn,
 		}
 		getALSError := &types.ResourceNotFoundException{
@@ -458,7 +458,7 @@ func TestAccessLogSubscriptionManager(t *testing.T) {
 	t.Run("Update_ALSDoesNotExistOnUpdate_CreatesNewALS", func(t *testing.T) {
 		newAccessLogSubscriptionArn := accessLogSubscriptionArn + "new"
 		accessLogSubscription := simpleAccessLogSubscription(core.UpdateEvent)
-		accessLogSubscription.Status = &lattice.AccessLogSubscriptionStatus{
+		accessLogSubscription.Status = &model.AccessLogSubscriptionStatus{
 			Arn: accessLogSubscriptionArn,
 		}
 		// Drifted live destination so the diff check passes and we reach
@@ -487,7 +487,7 @@ func TestAccessLogSubscriptionManager(t *testing.T) {
 
 	t.Run("Update_AccessDeniedExceptionReceivedOnGet_ReturnsInvalidError", func(t *testing.T) {
 		accessLogSubscription := simpleAccessLogSubscription(core.UpdateEvent)
-		accessLogSubscription.Status = &lattice.AccessLogSubscriptionStatus{
+		accessLogSubscription.Status = &model.AccessLogSubscriptionStatus{
 			Arn: accessLogSubscriptionArn,
 		}
 		getALSError := &types.AccessDeniedException{}
@@ -502,7 +502,7 @@ func TestAccessLogSubscriptionManager(t *testing.T) {
 
 	t.Run("Update_AccessDeniedExceptionReceivedOnUpdate_ReturnsInvalidError", func(t *testing.T) {
 		accessLogSubscription := simpleAccessLogSubscription(core.UpdateEvent)
-		accessLogSubscription.Status = &lattice.AccessLogSubscriptionStatus{
+		accessLogSubscription.Status = &model.AccessLogSubscriptionStatus{
 			Arn: accessLogSubscriptionArn,
 		}
 		// Drifted live destination so the diff check passes and we reach
@@ -526,7 +526,7 @@ func TestAccessLogSubscriptionManager(t *testing.T) {
 
 	t.Run("Update_ServiceNetworkDoesNotExist_ReturnsNotFoundError", func(t *testing.T) {
 		accessLogSubscription := simpleAccessLogSubscription(core.UpdateEvent)
-		accessLogSubscription.Status = &lattice.AccessLogSubscriptionStatus{
+		accessLogSubscription.Status = &model.AccessLogSubscriptionStatus{
 			Arn: accessLogSubscriptionArn,
 		}
 		// Drifted live destination so the diff check passes and we reach
@@ -552,7 +552,7 @@ func TestAccessLogSubscriptionManager(t *testing.T) {
 
 	t.Run("Update_ServiceDoesNotExist_ReturnsNotFoundError", func(t *testing.T) {
 		accessLogSubscription := simpleAccessLogSubscription(core.UpdateEvent)
-		accessLogSubscription.Status = &lattice.AccessLogSubscriptionStatus{
+		accessLogSubscription.Status = &model.AccessLogSubscriptionStatus{
 			Arn: accessLogSubscriptionArn,
 		}
 		// Drifted live destination so the diff check passes and we reach
@@ -603,11 +603,11 @@ func Test_AccessLogSubscriptionManager_WithAdditionalTags_Create(t *testing.T) {
 	ctx := context.TODO()
 	mockLattice := services.NewMockLattice(c)
 	mockTagging := services.NewMockTagging(c)
-	cloud := an_aws.NewDefaultCloudWithTagging(mockLattice, mockTagging, TestCloudConfig)
+	cloud := pkg_aws.NewDefaultCloudWithTagging(mockLattice, mockTagging, TestCloudConfig)
 
-	accessLogSubscription := &lattice.AccessLogSubscription{
-		Spec: lattice.AccessLogSubscriptionSpec{
-			SourceType:        lattice.ServiceNetworkSourceType,
+	accessLogSubscription := &model.AccessLogSubscription{
+		Spec: model.AccessLogSubscriptionSpec{
+			SourceType:        model.ServiceNetworkSourceType,
 			SourceName:        sourceName,
 			DestinationArn:    s3DestinationArn,
 			ALPNamespacedName: accessLogPolicyNamespacedName,
@@ -627,7 +627,7 @@ func Test_AccessLogSubscriptionManager_WithAdditionalTags_Create(t *testing.T) {
 	}
 
 	baseTags := cloud.DefaultTagsMergedWith(services.Tags{
-		lattice.AccessLogPolicyTagKey: accessLogPolicyNamespacedName.String(),
+		model.AccessLogPolicyTagKey: accessLogPolicyNamespacedName.String(),
 	})
 	expectedTags := cloud.MergeTags(baseTags, accessLogSubscription.Spec.AdditionalTags)
 
@@ -655,11 +655,11 @@ func Test_AccessLogSubscriptionManager_WithAdditionalTags_Update(t *testing.T) {
 	ctx := context.TODO()
 	mockLattice := services.NewMockLattice(c)
 	mockTagging := services.NewMockTagging(c)
-	cloud := an_aws.NewDefaultCloudWithTagging(mockLattice, mockTagging, TestCloudConfig)
+	cloud := pkg_aws.NewDefaultCloudWithTagging(mockLattice, mockTagging, TestCloudConfig)
 
-	accessLogSubscription := &lattice.AccessLogSubscription{
-		Spec: lattice.AccessLogSubscriptionSpec{
-			SourceType:        lattice.ServiceNetworkSourceType,
+	accessLogSubscription := &model.AccessLogSubscription{
+		Spec: model.AccessLogSubscriptionSpec{
+			SourceType:        model.ServiceNetworkSourceType,
 			SourceName:        sourceName,
 			DestinationArn:    s3DestinationArn,
 			ALPNamespacedName: accessLogPolicyNamespacedName,
@@ -669,7 +669,7 @@ func Test_AccessLogSubscriptionManager_WithAdditionalTags_Update(t *testing.T) {
 				"Project":     "ALSUpdate",
 			},
 		},
-		Status: &lattice.AccessLogSubscriptionStatus{
+		Status: &model.AccessLogSubscriptionStatus{
 			Arn: accessLogSubscriptionArn,
 		},
 	}
@@ -723,11 +723,11 @@ func Test_AccessLogSubscriptionManager_AlreadyInSync_TagsStillReconciled(t *test
 	ctx := context.TODO()
 	mockLattice := services.NewMockLattice(c)
 	mockTagging := services.NewMockTagging(c)
-	cloud := an_aws.NewDefaultCloudWithTagging(mockLattice, mockTagging, TestCloudConfig)
+	cloud := pkg_aws.NewDefaultCloudWithTagging(mockLattice, mockTagging, TestCloudConfig)
 
-	accessLogSubscription := &lattice.AccessLogSubscription{
-		Spec: lattice.AccessLogSubscriptionSpec{
-			SourceType:        lattice.ServiceNetworkSourceType,
+	accessLogSubscription := &model.AccessLogSubscription{
+		Spec: model.AccessLogSubscriptionSpec{
+			SourceType:        model.ServiceNetworkSourceType,
 			SourceName:        sourceName,
 			DestinationArn:    s3DestinationArn,
 			ALPNamespacedName: accessLogPolicyNamespacedName,
@@ -736,7 +736,7 @@ func Test_AccessLogSubscriptionManager_AlreadyInSync_TagsStillReconciled(t *test
 				"Environment": "Prod",
 			},
 		},
-		Status: &lattice.AccessLogSubscriptionStatus{
+		Status: &model.AccessLogSubscriptionStatus{
 			Arn: accessLogSubscriptionArn,
 		},
 	}
