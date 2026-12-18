@@ -1992,8 +1992,8 @@
 <a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a><span class="nt">metadata</span><span class="p">:</span>
 <a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a><span class="w">  </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">example-route</span>
 <a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a><span class="w">  </span><span class="nt">annotations</span><span class="p">:</span>
-<a id="__codelineno-1-6" name="__codelineno-1-6" href="#__codelineno-1-6"></a><span class="w">    </span><span class="nt">application-networking.k8s.aws/rule-0-priority</span><span class="p">:</span><span class="w"> </span><span class="s">"200"</span><span class="w">  </span><span class="c1"># First rule gets higher priority</span>
-<a id="__codelineno-1-7" name="__codelineno-1-7" href="#__codelineno-1-7"></a><span class="w">    </span><span class="nt">application-networking.k8s.aws/rule-1-priority</span><span class="p">:</span><span class="w"> </span><span class="s">"100"</span><span class="w">  </span><span class="c1"># Second rule gets lower priority</span>
+<a id="__codelineno-1-6" name="__codelineno-1-6" href="#__codelineno-1-6"></a><span class="w">    </span><span class="nt">application-networking.k8s.aws/rule-0-priority</span><span class="p">:</span><span class="w"> </span><span class="s">"100"</span><span class="w">  </span><span class="c1"># Evaluated first</span>
+<a id="__codelineno-1-7" name="__codelineno-1-7" href="#__codelineno-1-7"></a><span class="w">    </span><span class="nt">application-networking.k8s.aws/rule-1-priority</span><span class="p">:</span><span class="w"> </span><span class="s">"200"</span><span class="w">  </span><span class="c1"># Evaluated second</span>
 <a id="__codelineno-1-8" name="__codelineno-1-8" href="#__codelineno-1-8"></a><span class="nt">spec</span><span class="p">:</span>
 <a id="__codelineno-1-9" name="__codelineno-1-9" href="#__codelineno-1-9"></a><span class="w">  </span><span class="nt">rules</span><span class="p">:</span>
 <a id="__codelineno-1-10" name="__codelineno-1-10" href="#__codelineno-1-10"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">matches</span><span class="p">:</span><span class="w">                                               </span><span class="c1"># This is rule[0]</span>
@@ -2006,9 +2006,9 @@
 <a id="__codelineno-1-17" name="__codelineno-1-17" href="#__codelineno-1-17"></a><span class="w">        </span><span class="nt">value</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">/api</span>
 </code></pre></div>
 <p>The <code>{index}</code> in the annotation corresponds to the zero-based index of the rule in the rules array. In this example:
-- <code>rule-0-priority: "200"</code> applies to the first rule matching <code>/api/v2</code>
-- <code>rule-1-priority: "100"</code> applies to the second rule matching <code>/api</code></p>
-<p>Higher priority values indicate higher precedence, so requests to <code>/api/v2</code> will be matched by the first rule (priority 200) before the second rule (priority 100) is considered.</p>
+- <code>rule-0-priority: "100"</code> applies to the first rule matching <code>/api/v2</code>
+- <code>rule-1-priority: "200"</code> applies to the second rule matching <code>/api</code></p>
+<p>VPC Lattice evaluates rules from the lowest priority value to the highest, so requests to <code>/api/v2</code> will be matched by the first rule (priority 100) before the second rule (priority 200) is considered. Each rule in a listener must have a unique priority.</p>
 <h4 id="configuring-health-checks-for-serviceexport">Configuring Health Checks for ServiceExport<a class="headerlink" href="#configuring-health-checks-for-serviceexport" title="Permanent link">&para;</a></h4>
 <p>When you apply a TargetGroupPolicy to a ServiceExport, the health check configuration is automatically propagated to all target groups across all clusters that participate in the service mesh:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="nt">apiVersion</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">application-networking.k8s.aws/v1alpha1</span>
