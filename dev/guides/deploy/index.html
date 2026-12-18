@@ -2025,14 +2025,19 @@
 <ol>
 <li>Create an IAM service account for pod-level permission:</li>
 </ol>
+<p>IAM role names must be unique within an AWS account and no longer than 64
+characters. Choose a unique role name for each cluster; if the name below is
+too long or cluster names are reused across Regions, choose a shorter unique
+suffix.</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-14-1" name="__codelineno-14-1" href="#__codelineno-14-1"></a>eksctl<span class="w"> </span>create<span class="w"> </span>iamserviceaccount<span class="w"> </span><span class="se">\</span>
 <a id="__codelineno-14-2" name="__codelineno-14-2" href="#__codelineno-14-2"></a><span class="w">    </span>--cluster<span class="o">=</span><span class="si">${</span><span class="nv">EKS_CLUSTER_NAME</span><span class="si">}</span><span class="w"> </span><span class="se">\</span>
 <a id="__codelineno-14-3" name="__codelineno-14-3" href="#__codelineno-14-3"></a><span class="w">    </span>--namespace<span class="o">=</span>aws-application-networking-system<span class="w"> </span><span class="se">\</span>
 <a id="__codelineno-14-4" name="__codelineno-14-4" href="#__codelineno-14-4"></a><span class="w">    </span>--name<span class="o">=</span>gateway-api-controller<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-14-5" name="__codelineno-14-5" href="#__codelineno-14-5"></a><span class="w">    </span>--attach-policy-arn<span class="o">=</span><span class="nv">$VPCLatticeControllerIAMPolicyArn</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-14-6" name="__codelineno-14-6" href="#__codelineno-14-6"></a><span class="w">    </span>--override-existing-serviceaccounts<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-14-7" name="__codelineno-14-7" href="#__codelineno-14-7"></a><span class="w">    </span>--region<span class="w"> </span><span class="nv">$AWS_REGION</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-14-8" name="__codelineno-14-8" href="#__codelineno-14-8"></a><span class="w">    </span>--approve
+<a id="__codelineno-14-5" name="__codelineno-14-5" href="#__codelineno-14-5"></a><span class="w">    </span>--role-name<span class="o">=</span>VPCLatticeControllerIAMRole-<span class="si">${</span><span class="nv">EKS_CLUSTER_NAME</span><span class="si">}</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-14-6" name="__codelineno-14-6" href="#__codelineno-14-6"></a><span class="w">    </span>--attach-policy-arn<span class="o">=</span><span class="nv">$VPCLatticeControllerIAMPolicyArn</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-14-7" name="__codelineno-14-7" href="#__codelineno-14-7"></a><span class="w">    </span>--override-existing-serviceaccounts<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-14-8" name="__codelineno-14-8" href="#__codelineno-14-8"></a><span class="w">    </span>--region<span class="w"> </span><span class="nv">$AWS_REGION</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-14-9" name="__codelineno-14-9" href="#__codelineno-14-9"></a><span class="w">    </span>--approve
 </code></pre></div>
 <h3 id="install-the-controller">Install the Controller<a class="headerlink" href="#install-the-controller" title="Permanent link">&para;</a></h3>
 <p>Run <strong>either</strong> <code>kubectl</code> or <code>helm</code> to deploy the controller. Check <a href="../environment/">Environment Variables</a> for a detailed explanation of each configuration option.</p>
