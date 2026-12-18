@@ -167,12 +167,17 @@ eksctl utils associate-iam-oidc-provider --cluster ${EKS_CLUSTER_NAME} --approve
 
 2. Create an IAM service account for pod-level permission:
 
+IAM role names must be unique within an AWS account and no longer than 64
+characters. Choose a unique role name for each cluster; if the name below is
+too long or cluster names are reused across Regions, choose a shorter unique
+suffix.
+
 ```bash
 eksctl create iamserviceaccount \
     --cluster=${EKS_CLUSTER_NAME} \
     --namespace=aws-application-networking-system \
     --name=gateway-api-controller \
-    --role-name=VPCLatticeControllerIAMRole \
+    --role-name=VPCLatticeControllerIAMRole-${EKS_CLUSTER_NAME} \
     --attach-policy-arn=$VPCLatticeControllerIAMPolicyArn \
     --override-existing-serviceaccounts \
     --region $AWS_REGION \
