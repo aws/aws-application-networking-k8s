@@ -318,17 +318,25 @@ var _ = Describe("GRPCRoute test", Ordered, func() {
 				rules, err := testFramework.GetLatticeServiceHttpsListenerNonDefaultRules(ctx, latticeService)
 				g.Expect(err).To(BeNil())
 				g.Expect(len(rules)).To(Equal(2))
-				httpMatch0 := rules[0].Match.(*types.RuleMatchMemberHttpMatch)
-				g.Expect(*httpMatch0.Value.Method).To(Equal("POST"))
-				g.Expect(httpMatch0.Value.PathMatch.Match).ToNot(BeNil())
+				var priorities []int32
 				for _, rule := range rules {
-					ruleHttpMatch := rule.Match.(*types.RuleMatchMemberHttpMatch)
-					ruleForward := rule.Action.(*types.RuleActionMemberForward)
+					priorities = append(priorities, *rule.Priority)
+				}
+				g.Expect(priorities).To(ConsistOf(int32(1), int32(2)))
+				for _, rule := range rules {
+					ruleHttpMatch, ok := rule.Match.(*types.RuleMatchMemberHttpMatch)
+					g.Expect(ok).To(BeTrue(), "rule match is %T", rule.Match)
+					ruleForward, ok := rule.Action.(*types.RuleActionMemberForward)
+					g.Expect(ok).To(BeTrue(), "rule action is %T", rule.Action)
+					g.Expect(*ruleHttpMatch.Value.Method).To(Equal("POST"))
+					g.Expect(ruleHttpMatch.Value.PathMatch).ToNot(BeNil())
+					prefix, ok := ruleHttpMatch.Value.PathMatch.Match.(*types.PathMatchTypeMemberPrefix)
+					g.Expect(ok).To(BeTrue(), "rule path match is %T", ruleHttpMatch.Value.PathMatch.Match)
 					if *rule.Priority == 1 {
-						g.Expect(ruleHttpMatch.Value.PathMatch.Match.(*types.PathMatchTypeMemberPrefix).Value).To(Equal("/addsvc.Add/"))
+						g.Expect(prefix.Value).To(Equal("/addsvc.Add/"))
 						g.Expect(*ruleForward.Value.TargetGroups[0].TargetGroupIdentifier).To(Equal(*grpcBinTG.Id))
-					} else if *rule.Priority == 2 {
-						g.Expect(ruleHttpMatch.Value.PathMatch.Match.(*types.PathMatchTypeMemberPrefix).Value).To(Equal("/"))
+					} else {
+						g.Expect(prefix.Value).To(Equal("/"))
 						g.Expect(*ruleForward.Value.TargetGroups[0].TargetGroupIdentifier).To(Equal(*grpcHelloWorldTG.Id))
 					}
 				}
