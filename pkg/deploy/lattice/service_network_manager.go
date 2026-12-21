@@ -97,7 +97,7 @@ func (m *defaultServiceNetworkManager) UpsertVpcAssociation(ctx context.Context,
 		return VpcAssociationResult{}, err
 	}
 	if snva == nil {
-		return m.createVpcAssociation(ctx, sn.SvcNetwork.Id, req, !isLocal)
+		return m.createVpcAssociation(ctx, snName, sn.SvcNetwork.Id, req, !isLocal)
 	}
 
 	var mismatch *VpcAssociationDnsMismatch
@@ -127,7 +127,7 @@ func (m *defaultServiceNetworkManager) UpsertVpcAssociation(ctx context.Context,
 	return VpcAssociationResult{Arn: *snva.Arn, RamShared: !isLocal, DnsMismatch: mismatch}, nil
 }
 
-func (m *defaultServiceNetworkManager) createVpcAssociation(ctx context.Context, snId *string, req VpcAssociationRequest, ramShared bool) (VpcAssociationResult, error) {
+func (m *defaultServiceNetworkManager) createVpcAssociation(ctx context.Context, snName string, snId *string, req VpcAssociationRequest, ramShared bool) (VpcAssociationResult, error) {
 	resp, err := m.cloud.Lattice().CreateServiceNetworkVpcAssociation(ctx, &vpclattice.CreateServiceNetworkVpcAssociationInput{
 		ServiceNetworkIdentifier: snId,
 		VpcIdentifier:            &config.VpcID,
@@ -137,6 +137,10 @@ func (m *defaultServiceNetworkManager) createVpcAssociation(ctx context.Context,
 		DnsOptions:               req.Dns.latticeDnsOptions(),
 	})
 	if err != nil {
+		var ce *types.ConflictException
+		if errors.As(err, &ce) {
+			return VpcAssociationResult{}, m.explainVpcConflict(ctx, snName, snId, aws.ToString(ce.Message))
+		}
 		return VpcAssociationResult{}, err
 	}
 	res := VpcAssociationResult{Arn: *resp.Arn, RamShared: ramShared}
@@ -144,6 +148,31 @@ func (m *defaultServiceNetworkManager) createVpcAssociation(ctx context.Context,
 		return res, fmt.Errorf("%w, vpc association status in %s", lattice_runtime.NewRetryError(), resp.Status)
 	}
 	return res, nil
+}
+
+// explainVpcConflict names the service network holding the VPC, and retries when that association is ours or being deleted.
+func (m *defaultServiceNetworkManager) explainVpcConflict(ctx context.Context, snName string, snId *string, latticeMsg string) error {
+	hint := "Use VPC endpoints of type Service Network to connect additional Service Networks."
+	holders, err := m.cloud.Lattice().ListServiceNetworkVpcAssociationsAsList(ctx,
+		&vpclattice.ListServiceNetworkVpcAssociationsInput{VpcIdentifier: &config.VpcID})
+	if err != nil {
+		m.log.Infof(ctx, "failed to look up the association holding VPC %s: %s", config.VpcID, err)
+	}
+	for _, holder := range holders {
+		if holder.Status == types.ServiceNetworkVpcAssociationStatusCreateFailed {
+			continue
+		}
+		holderName := aws.ToString(holder.ServiceNetworkName)
+		if holderName == "" {
+			holderName = aws.ToString(holder.ServiceNetworkId)
+		}
+		if holder.Status == types.ServiceNetworkVpcAssociationStatusDeleteInProgress || aws.ToString(holder.ServiceNetworkId) == aws.ToString(snId) {
+			return fmt.Errorf("%w, vpc association for service network %s status in %s", lattice_runtime.NewRetryError(), holderName, holder.Status)
+		}
+		return services.NewConflictError("ServiceNetworkVpcAssociation", snName,
+			fmt.Sprintf("%s The VPC is associated with service network %s. %s", latticeMsg, holderName, hint))
+	}
+	return services.NewConflictError("ServiceNetworkVpcAssociation", snName, latticeMsg+" "+hint)
 }
 
 // reconcileRamSharedDns compares the association's private DNS settings with the policy, reading it

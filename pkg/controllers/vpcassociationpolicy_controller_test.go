@@ -19,6 +19,7 @@ import (
 	"k8s.io/client-go/tools/record"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	testclient "sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
 	gwv1alpha2 "sigs.k8s.io/gateway-api/apis/v1alpha2"
@@ -367,6 +368,107 @@ func Test_VpcAssociationPolicy_ValidationError_SetsReconcileFailed_Deterministic
 	}
 }
 
+func Test_VpcAssociationPolicy_ConflictError_SetsAcceptedFalseAndRequeues(t *testing.T) {
+	e := newVapTestEnv(t, newVapTestPolicy(nil), newVapTestGateway())
+	for i := 0; i < 2; i++ {
+		e.manager.EXPECT().UpsertVpcAssociation(gomock.Any(), vapTestGateway, gomock.Any()).
+			Return(deploy.VpcAssociationResult{}, services.NewConflictError("ServiceNetworkVpcAssociation", vapTestGateway,
+				"VPC has already been associated to a service network."))
+	}
+
+	for i := 0; i < 2; i++ {
+		result, err := e.reconcile(t)
+		assert.NoError(t, err)
+		assert.Equal(t, conflictRecheckInterval, result.RequeueAfter)
+	}
+
+	accepted := meta.FindStatusCondition(e.getPolicy(t).Status.Conditions, string(gwv1.PolicyConditionAccepted))
+	if assert.NotNil(t, accepted) {
+		assert.Equal(t, metav1.ConditionFalse, accepted.Status)
+		assert.Equal(t, string(gwv1.PolicyReasonConflicted), accepted.Reason)
+		assert.Contains(t, accepted.Message, "VPC has already been associated")
+	}
+	programmed := e.programmed(t)
+	if assert.NotNil(t, programmed) {
+		assert.Equal(t, metav1.ConditionFalse, programmed.Status)
+		assert.Equal(t, string(anv1alpha1.VpcAssociationPolicyReasonReconcileFailed), programmed.Reason)
+		assert.Contains(t, programmed.Message, "VPC has already been associated")
+	}
+	assert.Len(t, e.drainEvents(), 1, "repeated conflicts emit one event")
+}
+
+func Test_VpcAssociationPolicy_ConflictError_NeverWritesAcceptedTrue(t *testing.T) {
+	e := newVapTestEnv(t, newVapTestPolicy(nil), newVapTestGateway())
+	var written []metav1.ConditionStatus
+	wrapped := interceptor.NewClient(e.client.(client.WithWatch), interceptor.Funcs{
+		SubResourceUpdate: func(ctx context.Context, c client.Client, sub string, obj client.Object, opts ...client.SubResourceUpdateOption) error {
+			if vap, ok := obj.(*anv1alpha1.VpcAssociationPolicy); ok {
+				if cnd := meta.FindStatusCondition(vap.Status.Conditions, string(gwv1.PolicyConditionAccepted)); cnd != nil {
+					written = append(written, cnd.Status)
+				}
+			}
+			return c.SubResource(sub).Update(ctx, obj, opts...)
+		},
+	})
+	e.r.client = wrapped
+	e.r.ph = policy.NewVpcAssociationPolicyHandler(gwlog.FallbackLogger, wrapped)
+	e.manager.EXPECT().UpsertVpcAssociation(gomock.Any(), vapTestGateway, gomock.Any()).Times(2).
+		Return(deploy.VpcAssociationResult{}, services.NewConflictError("ServiceNetworkVpcAssociation", vapTestGateway, "conflict"))
+
+	for i := 0; i < 2; i++ {
+		_, err := e.reconcile(t)
+		assert.NoError(t, err)
+	}
+	assert.NotContains(t, written, metav1.ConditionTrue)
+}
+
+func Test_VpcAssociationPolicy_ConflictClears_RecoversAcceptedAndProgrammed(t *testing.T) {
+	e := newVapTestEnv(t, newVapTestPolicy(nil), newVapTestGateway())
+	conflict := services.NewConflictError("ServiceNetworkVpcAssociation", vapTestGateway, "VPC has already been associated to a service network.")
+	gomock.InOrder(
+		e.manager.EXPECT().UpsertVpcAssociation(gomock.Any(), vapTestGateway, gomock.Any()).
+			Return(deploy.VpcAssociationResult{Arn: vapTestSnvaArn}, nil),
+		e.manager.EXPECT().UpsertVpcAssociation(gomock.Any(), vapTestGateway, gomock.Any()).
+			Return(deploy.VpcAssociationResult{}, conflict),
+		e.manager.EXPECT().UpsertVpcAssociation(gomock.Any(), vapTestGateway, gomock.Any()).
+			Return(deploy.VpcAssociationResult{Arn: vapTestSnvaArn}, nil),
+	)
+	acceptedStatus := func() metav1.ConditionStatus {
+		return meta.FindStatusCondition(e.getPolicy(t).Status.Conditions, string(gwv1.PolicyConditionAccepted)).Status
+	}
+
+	_, err := e.reconcile(t)
+	assert.NoError(t, err)
+	assert.Equal(t, metav1.ConditionTrue, e.programmed(t).Status)
+
+	result, err := e.reconcile(t)
+	assert.NoError(t, err)
+	assert.Equal(t, conflictRecheckInterval, result.RequeueAfter)
+	assert.Equal(t, metav1.ConditionFalse, acceptedStatus())
+	assert.Equal(t, metav1.ConditionFalse, e.programmed(t).Status)
+
+	_, err = e.reconcile(t)
+	assert.NoError(t, err)
+	assert.Equal(t, metav1.ConditionTrue, acceptedStatus())
+	programmed := e.programmed(t)
+	assert.Equal(t, metav1.ConditionTrue, programmed.Status)
+	assert.Equal(t, string(anv1alpha1.VpcAssociationPolicyReasonProgrammed), programmed.Reason)
+}
+
+func Test_VpcAssociationPolicy_RawConflictException_StaysPending(t *testing.T) {
+	e := newVapTestEnv(t, newVapTestPolicy(nil), newVapTestGateway())
+	e.manager.EXPECT().UpsertVpcAssociation(gomock.Any(), vapTestGateway, gomock.Any()).
+		Return(deploy.VpcAssociationResult{}, fmt.Errorf("update: %w", &vpclatticetypes.ConflictException{Message: aws.String("UPDATE_IN_PROGRESS")}))
+
+	_, err := e.reconcile(t)
+	assert.Error(t, err)
+
+	accepted := meta.FindStatusCondition(e.getPolicy(t).Status.Conditions, string(gwv1.PolicyConditionAccepted))
+	assert.Equal(t, metav1.ConditionTrue, accepted.Status)
+	assert.Equal(t, metav1.ConditionUnknown, e.programmed(t).Status)
+	assert.Equal(t, string(anv1alpha1.VpcAssociationPolicyReasonPending), e.programmed(t).Reason)
+}
+
 func Test_VpcAssociationPolicy_ServiceNetworkNotFound_SetsProgrammedPending(t *testing.T) {
 	e := newVapTestEnv(t, newVapTestPolicy(nil), newVapTestGateway())
 	e.manager.EXPECT().UpsertVpcAssociation(gomock.Any(), vapTestGateway, gomock.Any()).
@@ -488,6 +590,7 @@ func Test_isTransientError(t *testing.T) {
 	assert.True(t, isTransientError(services.NewNotFoundError("ServiceNetwork", "x")))
 	assert.True(t, isTransientError(fmt.Errorf("wrapped: %w", &vpclatticetypes.ThrottlingException{Message: aws.String("slow down")})))
 	assert.True(t, isTransientError(&vpclatticetypes.InternalServerException{Message: aws.String("oops")}))
+	assert.True(t, isTransientError(fmt.Errorf("wrapped: %w", &vpclatticetypes.ConflictException{Message: aws.String("busy")})))
 	assert.False(t, isTransientError(&vpclatticetypes.ValidationException{Message: aws.String("bad")}))
 	assert.False(t, isTransientError(services.NewConflictError("snva", "x", "not owned")))
 }
