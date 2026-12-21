@@ -33,7 +33,7 @@ Report saved to `conformance-report.yaml`. `make conformance-test` exits non-zer
 
 ## CI
 
-`.github/workflows/conformance-test.yaml` runs on manual dispatch only. It tests the latest published release: the newest `vX.Y.Z` tag, installed from its published chart and image in public ECR. The wrapper, skip list and Gateway API version (from `go.mod`) come from the dispatched commit. The run fails if the release's chart or image is not published yet. The report is uploaded as an artifact, the controller logs are printed in the job log on failure, and the job fails when `make conformance-test` fails.
+`.github/workflows/conformance-test.yaml` runs on manual dispatch only. It tests the latest published release: the newest `vX.Y.Z` tag, installed from its published chart and image in public ECR. The wrapper, skip list and Gateway API version (from `go.mod`) come from the dispatched commit. The run fails if the release's chart or image is not published yet. The job summary lists every test with its result, the report is uploaded as an artifact, the controller logs are printed in the job log on failure, and the job fails when `make conformance-test` fails.
 
 Setup the workflow needs:
 

@@ -112,21 +112,62 @@ jobs:
           ) &
           logger=$!
           make conformance-test INSTALL_CONTROLLER=true \
-            CONFORMANCE_HELM_CHART="$CHART_DIR" CONFORMANCE_HELM_ARGS="$HELM_ARGS"
-          rc=$?
+            CONFORMANCE_HELM_CHART="$CHART_DIR" CONFORMANCE_HELM_ARGS="$HELM_ARGS" 2>&1 | tee conformance-test.log
+          rc=${PIPESTATUS[0]}
           kill "$logger"
           exit "$rc"
 
-      - name: Summarize report
+      - name: Summarize results
         if: always()
         run: |
           {
             echo "### Conformance (${CONTROLLER_VERSION:-unknown}, Gateway API ${GATEWAY_API_VERSION:-unknown})"
             if [[ -f conformance-report.yaml ]]; then
               yq '.profiles[] | "- " + .name + ": " + .core.result' conformance-report.yaml
-              yq '.profiles[].core.failedTests // [] | .[] | "  - failed: " + .' conformance-report.yaml
             else
               echo "No conformance report was produced."
+            fi
+            if [[ -f conformance-test.log ]]; then
+              yq '.[] | .name + "\t" + .reason' test/conformance/skip-tests.yaml > skip-reasons.tsv
+              awk -f - skip-reasons.tsv conformance-test.log <<'AWK'
+          FNR == NR { split($0, f, "\t"); skipReason[f[1]] = f[2]; next }
+          match($0, /^    conformance\.go:[0-9]+: Skipping [A-Za-z0-9]+: /) {
+            name = $3; sub(/:$/, "", name); reason[name] = substr($0, RLENGTH + 1)
+          }
+          /^--- (PASS|FAIL): TestConformance \(/ { finished = 1 }
+          match($0, /^    --- (PASS|FAIL|SKIP): TestConformance\/[A-Za-z0-9]+ \(/) {
+            name = $3; sub(/^TestConformance\//, "", name); res = $2; sub(/:$/, "", res)
+            dur = $4; gsub(/[()]/, "", dur)
+            order[++n] = name; result[name] = res; duration[name] = dur
+          }
+          match($0, /^        --- FAIL: TestConformance\/[A-Za-z0-9]+\/[^ ]+ \(/) {
+            split($3, parts, "/"); failedSub[parts[2]] = failedSub[parts[2]] "<br>" parts[3]
+          }
+          END {
+            if (!finished) print "\n:warning: The suite did not finish, so the results below are incomplete."
+            for (i = 1; i <= n; i++) {
+              t = order[i]
+              if (result[t] == "SKIP" && reason[t] != "test explicitly skipped") { unsupported[++u] = t; continue }
+              count[result[t]]++
+            }
+            printf "\n**%d passed, %d failed, %d skipped, %d not supported**\n\n", count["PASS"], count["FAIL"], count["SKIP"], u
+            print "| Test | Result | Details |"
+            print "| - | - | - |"
+            split("FAIL PASS SKIP", groups, " ")
+            for (g = 1; g <= 3; g++) for (i = 1; i <= n; i++) {
+              t = order[i]
+              if (result[t] != groups[g] || (result[t] == "SKIP" && reason[t] != "test explicitly skipped")) continue
+              if (result[t] == "FAIL") printf "| %s | :x: fail | %s%s |\n", t, duration[t], failedSub[t]
+              else if (result[t] == "PASS") printf "| %s | :white_check_mark: pass | %s |\n", t, duration[t]
+              else printf "| %s | skipped | %s |\n", t, skipReason[t]
+            }
+            if (u > 0) {
+              print "\n<details><summary>Not supported (" u ")</summary>\n"
+              for (i = 1; i <= u; i++) printf "- %s: %s\n", unsupported[i], reason[unsupported[i]]
+              print "\n</details>"
+            }
+          }
+          AWK
             fi
           } >> "$GITHUB_STEP_SUMMARY"
 
