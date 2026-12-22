@@ -1137,6 +1137,28 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#enable_make_before_break_targets" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ENABLE_MAKE_BEFORE_BREAK_TARGETS
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#make_before_break_targets_timeout" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        MAKE_BEFORE_BREAK_TARGETS_TIMEOUT
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -2060,6 +2082,25 @@ as the Helm install will also generate the necessary certificate.</p>
 <p>When set to a positive value (minimum 60), all controllers will periodically re-reconcile resources at the specified interval in seconds. This enables drift detection: if a VPC Lattice resource (service, listener, rule, target group, etc.) is modified or deleted out-of-band (e.g. via the AWS Console or CLI), the controller will detect the discrepancy and restore the resource to match the desired state defined in Kubernetes.</p>
 <p>When set to 0 (default), reconciliation only occurs in response to Kubernetes object changes, preserving the current behavior. A random jitter of 0-20% is added to each requeue to prevent thundering herd at controller startup.</p>
 <p>See the <a href="../drift-detection/">Drift Detection guide</a> for detailed information on how this works, configuration examples, and important considerations around DNS and RAM sharing.</p>
+<hr />
+<h4 id="enable_make_before_break_targets"><code>ENABLE_MAKE_BEFORE_BREAK_TARGETS</code><a class="headerlink" href="#enable_make_before_break_targets" title="Permanent link">&para;</a></h4>
+<p><strong>Type:</strong> <em>string</em></p>
+<p><strong>Default:</strong> ""</p>
+<p>When set as "true", a target that leaves a target group stays registered while its replacements are not yet healthy. This covers a Service selector change that replaces every endpoint at once, such as a blue/green promotion (for example with Argo Rollouts): without it, all old targets are deregistered in one call while the new ones are still in the <code>INITIAL</code> health check state, so the target group has no healthy target until the new ones pass their health checks.</p>
+<p>A departing target is kept only while all of these hold:</p>
+<ul>
+<li>at least one desired target is not yet <code>HEALTHY</code> (<code>UNAVAILABLE</code> and <code>UNUSED</code> count as ready, since no health check runs),</li>
+<li>its pod still exists in the namespace of the desired targets, is <code>Ready</code>, and is not being deleted,</li>
+<li>it has been kept for less than <code>MAKE_BEFORE_BREAK_TARGETS_TIMEOUT</code>.</li>
+</ul>
+<p>Pods removed by a scale-down or rolling update are terminating, so they are deregistered immediately, as before (see <a href="../pod-readiness-gates/">pod readiness gates</a> for rolling updates). While a target is kept, the controller requeues the reconcile every 10 seconds. The old pods must outlive the new targets' health check warm-up (health check interval x healthy threshold) for this to prevent a gap; for Argo Rollouts, set <code>scaleDownDelaySeconds</code> longer than that.</p>
+<p>While a target is kept, the controller logs the replacement targets that are not ready yet (for example <code>10.0.1.3:8080 (INITIAL)</code>), so a replacement that never becomes healthy is easy to find.</p>
+<p>The Helm chart sets this value to "false" by default.</p>
+<hr />
+<h4 id="make_before_break_targets_timeout"><code>MAKE_BEFORE_BREAK_TARGETS_TIMEOUT</code><a class="headerlink" href="#make_before_break_targets_timeout" title="Permanent link">&para;</a></h4>
+<p><strong>Type:</strong> <em>duration</em> (for example <code>5m</code>, <code>90s</code>)</p>
+<p><strong>Default:</strong> <code>5m</code></p>
+<p>Longest time a departing target is kept registered when <code>ENABLE_MAKE_BEFORE_BREAK_TARGETS</code> is "true". After this, it is deregistered even if its replacements are not healthy. The timer is kept in memory, so after a controller restart or a leader change, a target that is still kept starts its timer again and can be kept for up to one more full timeout.</p>
 
 
 
