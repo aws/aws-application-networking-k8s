@@ -21,7 +21,7 @@ import (
 	testclient "sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
-	mocks_aws "github.com/aws/aws-application-networking-k8s/pkg/aws"
+	pkg_aws "github.com/aws/aws-application-networking-k8s/pkg/aws"
 	mocks "github.com/aws/aws-application-networking-k8s/pkg/aws/services"
 	"github.com/aws/aws-application-networking-k8s/pkg/config"
 	"github.com/aws/aws-application-networking-k8s/pkg/model/core"
@@ -119,7 +119,7 @@ func newMBBEnv(t *testing.T, enabled bool, opts ...func(*testclient.ClientBuilde
 	})
 
 	c := gomock.NewController(t)
-	mockCloud := mocks_aws.NewMockCloud(c)
+	mockCloud := pkg_aws.NewMockCloud(c)
 	mockLattice := mocks.NewMockLattice(c)
 	mockCloud.EXPECT().Lattice().Return(mockLattice).AnyTimes()
 
