@@ -72,6 +72,7 @@ func scaledTimeouts() conformanceconfig.TimeoutConfig {
 		LatestObservedGenerationSet:        m * d.LatestObservedGenerationSet,
 		DefaultTestTimeout:                 m * d.DefaultTestTimeout,
 		RequiredConsecutiveSuccesses:        d.RequiredConsecutiveSuccesses,
+		TestIsolation:                      2 * time.Second,
 	}
 }
 
@@ -112,7 +113,7 @@ func TestConformance(t *testing.T) {
 		TimeoutConfig:        scaledTimeouts(),
 		SkipTests:            loadSkipList(t),
 		CleanupBaseResources: true,
-		SupportedFeatures:   sets.New(features.SupportGateway, features.SupportHTTPRoute),
+		SupportedFeatures:   sets.New(features.SupportGateway, features.SupportHTTPRoute, features.SupportReferenceGrant),
 		ManifestFS:          []fs.FS{&conformance.Manifests},
 		ConformanceProfiles:  sets.New(suite.GatewayHTTPConformanceProfileName),
 		Implementation: suite.ParseImplementation(
