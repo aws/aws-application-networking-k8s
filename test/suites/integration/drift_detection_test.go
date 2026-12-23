@@ -389,19 +389,17 @@ var _ = Describe("IAMAuthPolicy Drift detection", Ordered, func() {
 		Expect(err).ToNot(HaveOccurred())
 		Expect(aws.ToString(existing.Policy)).To(Equal(allowAllInvoke))
 
-		// Delete the auth policy out-of-band.
-		_, err = testFramework.LatticeClient.DeleteAuthPolicy(ctx,
-			&vpclattice.DeleteAuthPolicyInput{ResourceIdentifier: &resourceId})
-		Expect(err).ToNot(HaveOccurred())
-
-		// Verify deletion took effect. The Lattice GetAuthPolicy API may
-		// return either a not-found error or an output with an empty Policy
-		// when no policy is attached, so accept both.
-		deleted, _ := testFramework.LatticeClient.GetAuthPolicy(ctx,
-			&vpclattice.GetAuthPolicyInput{ResourceIdentifier: &resourceId})
-		if deleted != nil {
-			Expect(aws.ToString(deleted.Policy)).To(BeEmpty())
-		}
+		// Delete out-of-band until a read shows it gone; GetAuthPolicy may lag the delete.
+		Eventually(func(g Gomega) {
+			_, err := testFramework.LatticeClient.DeleteAuthPolicy(ctx,
+				&vpclattice.DeleteAuthPolicyInput{ResourceIdentifier: &resourceId})
+			g.Expect(err).ToNot(HaveOccurred())
+			deleted, _ := testFramework.LatticeClient.GetAuthPolicy(ctx,
+				&vpclattice.GetAuthPolicyInput{ResourceIdentifier: &resourceId})
+			if deleted != nil {
+				g.Expect(aws.ToString(deleted.Policy)).To(BeEmpty())
+			}
+		}).WithTimeout(time.Minute).WithPolling(5 * time.Second).Should(Succeed())
 
 		// Wait for drift detection to restore the auth policy.
 		timeout := 2*config.ReconcileDefaultResyncInterval + 60*time.Second
@@ -422,18 +420,18 @@ var _ = Describe("IAMAuthPolicy Drift detection", Ordered, func() {
 		Expect(err).ToNot(HaveOccurred())
 		Expect(svc.AuthType).To(Equal(types.AuthTypeAwsIam))
 
-		// Flip the service auth type to NONE out-of-band.
-		_, err = testFramework.LatticeClient.UpdateService(ctx, &vpclattice.UpdateServiceInput{
-			ServiceIdentifier: &latticeSvcId,
-			AuthType:          types.AuthTypeNone,
-		})
-		Expect(err).ToNot(HaveOccurred())
-
-		// Verify the change took effect.
-		flipped, err := testFramework.LatticeClient.GetService(ctx,
-			&vpclattice.GetServiceInput{ServiceIdentifier: &latticeSvcId})
-		Expect(err).ToNot(HaveOccurred())
-		Expect(flipped.AuthType).To(Equal(types.AuthTypeNone))
+		// Flip to NONE out-of-band until a read shows it; GetService may lag the update.
+		Eventually(func(g Gomega) {
+			_, err := testFramework.LatticeClient.UpdateService(ctx, &vpclattice.UpdateServiceInput{
+				ServiceIdentifier: &latticeSvcId,
+				AuthType:          types.AuthTypeNone,
+			})
+			g.Expect(err).ToNot(HaveOccurred())
+			flipped, err := testFramework.LatticeClient.GetService(ctx,
+				&vpclattice.GetServiceInput{ServiceIdentifier: &latticeSvcId})
+			g.Expect(err).ToNot(HaveOccurred())
+			g.Expect(flipped.AuthType).To(Equal(types.AuthTypeNone))
+		}).WithTimeout(time.Minute).WithPolling(5 * time.Second).Should(Succeed())
 
 		// Wait for drift detection to restore AWS_IAM.
 		timeout := 2*config.ReconcileDefaultResyncInterval + 60*time.Second
