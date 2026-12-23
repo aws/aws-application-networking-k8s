@@ -5,7 +5,7 @@ import (
 	"errors"
 	"testing"
 
-	mocks_aws "github.com/aws/aws-application-networking-k8s/pkg/aws"
+	pkg_aws "github.com/aws/aws-application-networking-k8s/pkg/aws"
 	mocks "github.com/aws/aws-application-networking-k8s/pkg/aws/services"
 	model "github.com/aws/aws-application-networking-k8s/pkg/model/lattice"
 
@@ -130,7 +130,7 @@ func Test_IAMAuthPolicyManager_Put_ServiceNetwork_InSync(t *testing.T) {
 	defer c.Finish()
 	ctx := context.TODO()
 
-	mockCloud := mocks_aws.NewMockCloud(c)
+	mockCloud := pkg_aws.NewMockCloud(c)
 	mockLattice := mocks.NewMockLattice(c)
 	mockCloud.EXPECT().Lattice().Return(mockLattice).AnyTimes()
 
@@ -163,7 +163,7 @@ func Test_IAMAuthPolicyManager_Put_Service_InSync(t *testing.T) {
 	ctx := context.TODO()
 
 	mockLattice := mocks.NewMockLattice(c)
-	cloud := mocks_aws.NewDefaultCloud(mockLattice, TestCloudConfig)
+	cloud := pkg_aws.NewDefaultCloud(mockLattice, TestCloudConfig)
 
 	svcArn := "arn:aws:vpc-lattice:region:account-id:service/svc-5678"
 	mockLattice.EXPECT().FindService(ctx, "test-service").Return(
@@ -197,7 +197,7 @@ func Test_IAMAuthPolicyManager_PutSvc_ForeignOwned_Rejected(t *testing.T) {
 	ctx := context.TODO()
 
 	mockLattice := mocks.NewMockLattice(c)
-	cloud := mocks_aws.NewDefaultCloud(mockLattice, TestCloudConfig)
+	cloud := pkg_aws.NewDefaultCloud(mockLattice, TestCloudConfig)
 
 	svcArn := "arn:aws:vpc-lattice:region:999999999999:service/svc-other"
 	mockLattice.EXPECT().FindService(ctx, "foreign-service").Return(
@@ -226,7 +226,7 @@ func Test_IAMAuthPolicyManager_PutSvc_Owned_Writes(t *testing.T) {
 	ctx := context.TODO()
 
 	mockLattice := mocks.NewMockLattice(c)
-	cloud := mocks_aws.NewDefaultCloud(mockLattice, TestCloudConfig)
+	cloud := pkg_aws.NewDefaultCloud(mockLattice, TestCloudConfig)
 
 	svcArn := "arn:aws:vpc-lattice:region:account-id:service/svc-5678"
 	mockLattice.EXPECT().FindService(ctx, "test-service").Return(
@@ -267,7 +267,7 @@ func Test_IAMAuthPolicyManager_DeleteSvc_ForeignOwned_Skipped(t *testing.T) {
 	ctx := context.TODO()
 
 	mockLattice := mocks.NewMockLattice(c)
-	cloud := mocks_aws.NewDefaultCloud(mockLattice, TestCloudConfig)
+	cloud := pkg_aws.NewDefaultCloud(mockLattice, TestCloudConfig)
 
 	svcArn := "arn:aws:vpc-lattice:region:999999999999:service/svc-foreign"
 	mockLattice.EXPECT().GetService(ctx, gomock.Any()).Return(
@@ -297,7 +297,7 @@ func Test_IAMAuthPolicyManager_DeleteSvc_Owned(t *testing.T) {
 	ctx := context.TODO()
 
 	mockLattice := mocks.NewMockLattice(c)
-	cloud := mocks_aws.NewDefaultCloud(mockLattice, TestCloudConfig)
+	cloud := pkg_aws.NewDefaultCloud(mockLattice, TestCloudConfig)
 
 	svcArn := "arn:aws:vpc-lattice:region:account-id:service/svc-5678"
 	mockLattice.EXPECT().GetService(ctx, gomock.Any()).Return(
@@ -330,7 +330,7 @@ func Test_IAMAuthPolicyManager_Put_Drifted_PolicyDoc(t *testing.T) {
 	defer c.Finish()
 	ctx := context.TODO()
 
-	mockCloud := mocks_aws.NewMockCloud(c)
+	mockCloud := pkg_aws.NewMockCloud(c)
 	mockLattice := mocks.NewMockLattice(c)
 	mockCloud.EXPECT().Lattice().Return(mockLattice).AnyTimes()
 
@@ -367,7 +367,7 @@ func Test_IAMAuthPolicyManager_Put_Drifted_AuthType(t *testing.T) {
 	defer c.Finish()
 	ctx := context.TODO()
 
-	mockCloud := mocks_aws.NewMockCloud(c)
+	mockCloud := pkg_aws.NewMockCloud(c)
 	mockLattice := mocks.NewMockLattice(c)
 	mockCloud.EXPECT().Lattice().Return(mockLattice).AnyTimes()
 
@@ -403,7 +403,7 @@ func Test_IAMAuthPolicyManager_Put_GetAuthPolicy_NotFound(t *testing.T) {
 	defer c.Finish()
 	ctx := context.TODO()
 
-	mockCloud := mocks_aws.NewMockCloud(c)
+	mockCloud := pkg_aws.NewMockCloud(c)
 	mockLattice := mocks.NewMockLattice(c)
 	mockCloud.EXPECT().Lattice().Return(mockLattice).AnyTimes()
 
@@ -436,7 +436,7 @@ func Test_IAMAuthPolicyManager_Put_GetAuthPolicy_OtherError(t *testing.T) {
 	defer c.Finish()
 	ctx := context.TODO()
 
-	mockCloud := mocks_aws.NewMockCloud(c)
+	mockCloud := pkg_aws.NewMockCloud(c)
 	mockLattice := mocks.NewMockLattice(c)
 	mockCloud.EXPECT().Lattice().Return(mockLattice).AnyTimes()
 
@@ -464,7 +464,7 @@ func Test_IAMAuthPolicyManager_Delete_UnknownType(t *testing.T) {
 	defer c.Finish()
 	ctx := context.TODO()
 
-	mockCloud := mocks_aws.NewMockCloud(c)
+	mockCloud := pkg_aws.NewMockCloud(c)
 	mgr := NewIAMAuthPolicyManager(mockCloud)
 
 	_, err := mgr.Delete(ctx, model.IAMAuthPolicy{Type: "bogus"})

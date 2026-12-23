@@ -25,7 +25,7 @@ import (
 	"github.com/aws/aws-application-networking-k8s/pkg/aws/services"
 	"github.com/aws/aws-application-networking-k8s/pkg/controllers/eventhandlers"
 
-	"github.com/aws/aws-application-networking-k8s/pkg/aws"
+	pkg_aws "github.com/aws/aws-application-networking-k8s/pkg/aws"
 	"github.com/aws/aws-application-networking-k8s/pkg/config"
 	"github.com/aws/aws-application-networking-k8s/pkg/k8s"
 	"github.com/aws/aws-application-networking-k8s/pkg/model/core"
@@ -62,12 +62,12 @@ type gatewayReconciler struct {
 	scheme           *runtime.Scheme
 	finalizerManager k8s.FinalizerManager
 	eventRecorder    record.EventRecorder
-	cloud            aws.Cloud
+	cloud            pkg_aws.Cloud
 }
 
 func RegisterGatewayController(
 	log gwlog.Logger,
-	cloud aws.Cloud,
+	cloud pkg_aws.Cloud,
 	finalizerManager k8s.FinalizerManager,
 	mgr ctrl.Manager,
 ) error {
@@ -129,10 +129,7 @@ func (r *gatewayReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 	}()
 
 	recErr := r.reconcile(ctx, req)
-	if recErr != nil {
-		r.log.Infow(ctx, "reconcile error", "name", req.Name, "message", recErr.Error())
-	}
-	res, retryErr := lattice_runtime.HandleReconcileError(recErr)
+	res, retryErr := handleReconcileError(ctx, r.log, req.Name, recErr)
 	if res.RequeueAfter != 0 {
 		r.log.Infow(ctx, "requeue request", "name", req.Name, "requeueAfter", res.RequeueAfter)
 	} else if retryErr != nil && !errors.Is(retryErr, reconcile.TerminalError(nil)) {

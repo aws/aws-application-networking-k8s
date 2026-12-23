@@ -30,11 +30,10 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	anv1alpha1 "github.com/aws/aws-application-networking-k8s/pkg/apis/applicationnetworking/v1alpha1"
-	"github.com/aws/aws-application-networking-k8s/pkg/aws"
+	pkg_aws "github.com/aws/aws-application-networking-k8s/pkg/aws"
 	"github.com/aws/aws-application-networking-k8s/pkg/deploy"
 	"github.com/aws/aws-application-networking-k8s/pkg/gateway"
 	"github.com/aws/aws-application-networking-k8s/pkg/k8s"
-	lattice_runtime "github.com/aws/aws-application-networking-k8s/pkg/runtime"
 	"github.com/aws/aws-application-networking-k8s/pkg/utils/gwlog"
 	discoveryv1 "k8s.io/api/discovery/v1"
 )
@@ -56,7 +55,7 @@ const (
 
 func RegisterServiceExportController(
 	log gwlog.Logger,
-	cloud aws.Cloud,
+	cloud pkg_aws.Cloud,
 	finalizerManager k8s.FinalizerManager,
 	mgr ctrl.Manager,
 ) error {
@@ -109,11 +108,7 @@ func (r *serviceExportReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 	}()
 
 	recErr := r.reconcile(ctx, req)
-	if recErr != nil {
-		r.log.Infow(ctx, "reconcile error", "name", req.Name, "message", recErr.Error())
-	}
-
-	res, retryErr := lattice_runtime.HandleReconcileError(recErr)
+	res, retryErr := handleReconcileError(ctx, r.log, req.Name, recErr)
 	if res.RequeueAfter != 0 {
 		r.log.Infow(ctx, "requeue request", "name", req.Name, "requeueAfter", res.RequeueAfter)
 	} else if retryErr != nil && !errors.Is(retryErr, reconcile.TerminalError(nil)) {

@@ -45,7 +45,7 @@ import (
 	discoveryv1 "k8s.io/api/discovery/v1"
 
 	anv1alpha1 "github.com/aws/aws-application-networking-k8s/pkg/apis/applicationnetworking/v1alpha1"
-	"github.com/aws/aws-application-networking-k8s/pkg/aws"
+	pkg_aws "github.com/aws/aws-application-networking-k8s/pkg/aws"
 	"github.com/aws/aws-application-networking-k8s/pkg/aws/services"
 	"github.com/aws/aws-application-networking-k8s/pkg/config"
 	"github.com/aws/aws-application-networking-k8s/pkg/controllers/eventhandlers"
@@ -54,7 +54,7 @@ import (
 	"github.com/aws/aws-application-networking-k8s/pkg/gateway"
 	"github.com/aws/aws-application-networking-k8s/pkg/k8s"
 	"github.com/aws/aws-application-networking-k8s/pkg/model/core"
-	latticemodel "github.com/aws/aws-application-networking-k8s/pkg/model/lattice"
+	model "github.com/aws/aws-application-networking-k8s/pkg/model/lattice"
 	lattice_runtime "github.com/aws/aws-application-networking-k8s/pkg/runtime"
 	k8sutils "github.com/aws/aws-application-networking-k8s/pkg/utils"
 	"github.com/aws/aws-application-networking-k8s/pkg/utils/gwlog"
@@ -76,7 +76,7 @@ type routeReconciler struct {
 	modelBuilder     gateway.LatticeServiceBuilder
 	stackDeployer    deploy.StackDeployer
 	stackMarshaller  deploy.StackMarshaller
-	cloud            aws.Cloud
+	cloud            pkg_aws.Cloud
 	// lastCrossNamespaceWarning records, per route (kind/namespace/name), the last
 	// cross-namespace warning message emitted, so the Warning event is only re-emitted
 	// when the set of unpermitted references changes. This avoids exhausting the route's
@@ -91,11 +91,14 @@ const (
 
 func RegisterAllRouteControllers(
 	log gwlog.Logger,
-	cloud aws.Cloud,
+	cloud pkg_aws.Cloud,
 	finalizerManager k8s.FinalizerManager,
 	mgr ctrl.Manager,
 ) error {
 	mgrClient := mgr.GetClient()
+	if err := eventhandlers.IndexRouteBackendRefs(context.Background(), mgr.GetFieldIndexer()); err != nil {
+		return err
+	}
 	gwEventHandler := eventhandlers.NewEnqueueRequestGatewayEvent(log, mgrClient)
 	svcEventHandler := eventhandlers.NewServiceEventHandler(log, mgrClient)
 
@@ -202,10 +205,7 @@ func (r *routeReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 	}()
 
 	recErr := r.reconcile(ctx, req)
-	if recErr != nil {
-		r.log.Infow(ctx, "reconcile error", "name", req.Name, "message", recErr.Error())
-	}
-	return lattice_runtime.HandleReconcileError(recErr)
+	return handleReconcileError(ctx, r.log, req.Name, recErr)
 }
 
 func (r *routeReconciler) reconcile(ctx context.Context, req ctrl.Request) error {
@@ -333,8 +333,8 @@ func (r *routeReconciler) buildAndDeployModel(
 
 // serviceStatusFromStack extracts the ServiceStatus from the deployed stack.
 // Each route produces exactly one Service in the stack, so we return the first with a non-nil Status.
-func serviceStatusFromStack(stack core.Stack) *latticemodel.ServiceStatus {
-	var resServices []*latticemodel.Service
+func serviceStatusFromStack(stack core.Stack) *model.ServiceStatus {
+	var resServices []*model.Service
 	if err := stack.ListResources(&resServices); err != nil {
 		return nil
 	}
@@ -498,7 +498,7 @@ func (r *routeReconciler) reconcileUpsert(ctx context.Context, req ctrl.Request,
 	return nil
 }
 
-func (r *routeReconciler) updateRouteStatusWithServiceInfo(ctx context.Context, route core.Route, svcStatus *latticemodel.ServiceStatus) error {
+func (r *routeReconciler) updateRouteStatusWithServiceInfo(ctx context.Context, route core.Route, svcStatus *model.ServiceStatus) error {
 	if svcStatus == nil {
 		return nil
 	}
@@ -855,7 +855,7 @@ func (r *routeReconciler) validateBackedRefs(ctx context.Context, route core.Rou
 				return empty, err
 			}
 			if managedTg != nil {
-				ownCluster := managedTg.ManagedBy == r.cloud.DefaultTags()[aws.TagManagedBy]
+				ownCluster := managedTg.ManagedBy == r.cloud.DefaultTags()[pkg_aws.TagManagedBy]
 				msg := managedTargetGroupMessage(namespace, string(ref.Name()), managedTg, ownCluster)
 				return r.newCondition(route, gwv1.RouteConditionResolvedRefs, gwv1.RouteReasonRefNotPermitted, msg), nil
 			}
@@ -898,7 +898,7 @@ func managedTargetGroupMessage(namespace, name string, tg *gateway.ManagedTarget
 	case tg.Unreadable:
 		return prefix + " whose tags the controller can't read, so it can't confirm the target group isn't " +
 			"controller-managed. Allow the controller vpc-lattice:ListTagsForResource on it"
-	case tg.SourceType == latticemodel.SourceTypeSvcExport:
+	case tg.SourceType == model.SourceTypeSvcExport:
 		return prefix + " created for an exported Service. Instead, " + importExport
 	case ownCluster:
 		return prefix + " this controller created for a Kubernetes Service. Reference that Service with a backendRef " +

@@ -167,11 +167,17 @@ eksctl utils associate-iam-oidc-provider --cluster ${EKS_CLUSTER_NAME} --approve
 
 2. Create an IAM service account for pod-level permission:
 
+IAM role names must be unique within an AWS account and no longer than 64
+characters. Choose a unique role name for each cluster; if the name below is
+too long or cluster names are reused across Regions, choose a shorter unique
+suffix.
+
 ```bash
 eksctl create iamserviceaccount \
     --cluster=${EKS_CLUSTER_NAME} \
     --namespace=aws-application-networking-system \
     --name=gateway-api-controller \
+    --role-name=VPCLatticeControllerIAMRole-${EKS_CLUSTER_NAME} \
     --attach-policy-arn=$VPCLatticeControllerIAMPolicyArn \
     --override-existing-serviceaccounts \
     --region $AWS_REGION \
@@ -191,7 +197,7 @@ aws ecr-public get-login-password --region us-east-1 | helm registry login --use
 # Run helm with either install or upgrade
 helm install gateway-api-controller \
     oci://public.ecr.aws/aws-application-networking-k8s/aws-gateway-controller-chart \
-    --version=v2.3.0 \
+    --version=v2.4.0 \
     --set=serviceAccount.create=false \
     --namespace aws-application-networking-system \
     --set=log.level=info # use "debug" for debug level logs
@@ -205,7 +211,7 @@ helm install gateway-api-controller \
 === "Kubectl"
 
 ```bash
-kubectl apply -f https://raw.githubusercontent.com/aws/aws-application-networking-k8s/main/files/controller-installation/deploy-v2.3.0.yaml
+kubectl apply -f https://raw.githubusercontent.com/aws/aws-application-networking-k8s/main/files/controller-installation/deploy-v2.4.0.yaml
 ```
 
 1. Create the `amazon-vpc-lattice` GatewayClass:

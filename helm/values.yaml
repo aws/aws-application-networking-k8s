@@ -4,7 +4,7 @@
 
 image:
   repository: public.ecr.aws/aws-application-networking-k8s/aws-gateway-controller
-  tag: v2.3.0
+  tag: v2.4.0
   pullPolicy: IfNotPresent
   pullSecrets: []
 
@@ -104,6 +104,8 @@ webhookEnabled: true
 disableTaggingServiceApi: false
 routeMaxConcurrentReconciles:
 reconcileDefaultResyncSeconds:
+enableMakeBeforeBreakTargets: false
+makeBeforeBreakTargetsTimeout:
 
 # TLS cert/key for the webhook. If specified, values must be base64 encoded
 webhookTLS:

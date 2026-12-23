@@ -20,7 +20,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"go.uber.org/mock/gomock"
 	corev1 "k8s.io/api/core/v1"
-	apimachineryv1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/utils/ptr"
@@ -129,7 +129,7 @@ func Test_RuleModelBuild(t *testing.T) {
 			name:         "rule, default service action",
 			wantErrIsNil: true,
 			route: core.NewHTTPRoute(gwv1.HTTPRoute{
-				ObjectMeta: apimachineryv1.ObjectMeta{
+				ObjectMeta: metav1.ObjectMeta{
 					Name:      "service1",
 					Namespace: "default",
 				},
@@ -174,7 +174,7 @@ func Test_RuleModelBuild(t *testing.T) {
 			name:         "rule, default serviceimport action",
 			wantErrIsNil: true,
 			route: core.NewHTTPRoute(gwv1.HTTPRoute{
-				ObjectMeta: apimachineryv1.ObjectMeta{
+				ObjectMeta: metav1.ObjectMeta{
 					Name:      "service1",
 					Namespace: "default",
 				},
@@ -222,7 +222,7 @@ func Test_RuleModelBuild(t *testing.T) {
 			name:         "rule, weighted target group",
 			wantErrIsNil: true,
 			route: core.NewHTTPRoute(gwv1.HTTPRoute{
-				ObjectMeta: apimachineryv1.ObjectMeta{
+				ObjectMeta: metav1.ObjectMeta{
 					Name:      "service1",
 					Namespace: "default",
 				},
@@ -277,7 +277,7 @@ func Test_RuleModelBuild(t *testing.T) {
 			name:         "rule, path based target group",
 			wantErrIsNil: true,
 			route: core.NewHTTPRoute(gwv1.HTTPRoute{
-				ObjectMeta: apimachineryv1.ObjectMeta{
+				ObjectMeta: metav1.ObjectMeta{
 					Name:      "service1",
 					Namespace: "default",
 				},
@@ -362,7 +362,7 @@ func Test_RuleModelBuild(t *testing.T) {
 			name:         "rule, method based",
 			wantErrIsNil: true,
 			route: core.NewHTTPRoute(gwv1.HTTPRoute{
-				ObjectMeta: apimachineryv1.ObjectMeta{
+				ObjectMeta: metav1.ObjectMeta{
 					Name:      "service1",
 					Namespace: "default",
 				},
@@ -439,7 +439,7 @@ func Test_RuleModelBuild(t *testing.T) {
 			name:         "rule, different namespace combination",
 			wantErrIsNil: true,
 			route: core.NewHTTPRoute(gwv1.HTTPRoute{
-				ObjectMeta: apimachineryv1.ObjectMeta{
+				ObjectMeta: metav1.ObjectMeta{
 					Name:      "service1",
 					Namespace: "non-default",
 				},
@@ -556,7 +556,7 @@ func Test_RuleModelBuild(t *testing.T) {
 			name:         "rule, default service import action for GRPCRoute",
 			wantErrIsNil: true,
 			route: core.NewGRPCRoute(gwv1.GRPCRoute{
-				ObjectMeta: apimachineryv1.ObjectMeta{
+				ObjectMeta: metav1.ObjectMeta{
 					Name:      "service1",
 					Namespace: "default",
 				},
@@ -605,7 +605,7 @@ func Test_RuleModelBuild(t *testing.T) {
 			name:         "rule, gRPC routes with methods and multiple namespaces",
 			wantErrIsNil: true,
 			route: core.NewGRPCRoute(gwv1.GRPCRoute{
-				ObjectMeta: apimachineryv1.ObjectMeta{
+				ObjectMeta: metav1.ObjectMeta{
 					Name:      "service1",
 					Namespace: "non-default",
 				},
@@ -728,7 +728,7 @@ func Test_RuleModelBuild(t *testing.T) {
 			name:         "1 header match",
 			wantErrIsNil: true,
 			route: core.NewHTTPRoute(gwv1.HTTPRoute{
-				ObjectMeta: apimachineryv1.ObjectMeta{
+				ObjectMeta: metav1.ObjectMeta{
 					Name:      "service1",
 					Namespace: "default",
 				},
@@ -788,7 +788,7 @@ func Test_RuleModelBuild(t *testing.T) {
 			name:         "2 header match",
 			wantErrIsNil: true,
 			route: core.NewHTTPRoute(gwv1.HTTPRoute{
-				ObjectMeta: apimachineryv1.ObjectMeta{
+				ObjectMeta: metav1.ObjectMeta{
 					Name:      "service1",
 					Namespace: "default",
 				},
@@ -857,7 +857,7 @@ func Test_RuleModelBuild(t *testing.T) {
 			name:         "2 header match with path exact",
 			wantErrIsNil: true,
 			route: core.NewHTTPRoute(gwv1.HTTPRoute{
-				ObjectMeta: apimachineryv1.ObjectMeta{
+				ObjectMeta: metav1.ObjectMeta{
 					Name:      "service1",
 					Namespace: "default",
 				},
@@ -933,7 +933,7 @@ func Test_RuleModelBuild(t *testing.T) {
 			name:         "2 header match with path prefix",
 			wantErrIsNil: true,
 			route: core.NewHTTPRoute(gwv1.HTTPRoute{
-				ObjectMeta: apimachineryv1.ObjectMeta{
+				ObjectMeta: metav1.ObjectMeta{
 					Name:      "service1",
 					Namespace: "default",
 				},
@@ -1009,7 +1009,7 @@ func Test_RuleModelBuild(t *testing.T) {
 			name:         " negative 6 header match (max headers is 5)",
 			wantErrIsNil: false,
 			route: core.NewHTTPRoute(gwv1.HTTPRoute{
-				ObjectMeta: apimachineryv1.ObjectMeta{
+				ObjectMeta: metav1.ObjectMeta{
 					Name:      "service1",
 					Namespace: "default",
 				},
@@ -1079,7 +1079,7 @@ func Test_RuleModelBuild(t *testing.T) {
 			name:         "Negative, multiple methods",
 			wantErrIsNil: false,
 			route: core.NewHTTPRoute(gwv1.HTTPRoute{
-				ObjectMeta: apimachineryv1.ObjectMeta{
+				ObjectMeta: metav1.ObjectMeta{
 					Name:      "service1",
 					Namespace: "default",
 				},
@@ -1124,7 +1124,7 @@ func Test_RuleModelBuild(t *testing.T) {
 			name:         "GRPC match on service and method",
 			wantErrIsNil: true,
 			route: core.NewGRPCRoute(gwv1.GRPCRoute{
-				ObjectMeta: apimachineryv1.ObjectMeta{
+				ObjectMeta: metav1.ObjectMeta{
 					Name:      "service1",
 					Namespace: "default",
 				},
@@ -1179,7 +1179,7 @@ func Test_RuleModelBuild(t *testing.T) {
 			name:         "GRPC match on service",
 			wantErrIsNil: true,
 			route: core.NewGRPCRoute(gwv1.GRPCRoute{
-				ObjectMeta: apimachineryv1.ObjectMeta{
+				ObjectMeta: metav1.ObjectMeta{
 					Name:      "service1",
 					Namespace: "default",
 				},
@@ -1233,7 +1233,7 @@ func Test_RuleModelBuild(t *testing.T) {
 			name:         "GRPC match on all",
 			wantErrIsNil: true,
 			route: core.NewGRPCRoute(gwv1.GRPCRoute{
-				ObjectMeta: apimachineryv1.ObjectMeta{
+				ObjectMeta: metav1.ObjectMeta{
 					Name:      "service1",
 					Namespace: "default",
 				},
@@ -1287,7 +1287,7 @@ func Test_RuleModelBuild(t *testing.T) {
 			name:         "GRPC match with 5 headers",
 			wantErrIsNil: true,
 			route: core.NewGRPCRoute(gwv1.GRPCRoute{
-				ObjectMeta: apimachineryv1.ObjectMeta{
+				ObjectMeta: metav1.ObjectMeta{
 					Name:      "service1",
 					Namespace: "default",
 				},
@@ -1390,7 +1390,7 @@ func Test_RuleModelBuild(t *testing.T) {
 			name:         "invalid backendRef",
 			wantErrIsNil: true,
 			route: core.NewHTTPRoute(gwv1.HTTPRoute{
-				ObjectMeta: apimachineryv1.ObjectMeta{
+				ObjectMeta: metav1.ObjectMeta{
 					Name:      "service1",
 					Namespace: "default",
 				},
@@ -1436,7 +1436,7 @@ func Test_RuleModelBuild(t *testing.T) {
 			name:         "valid and invalid backendRef",
 			wantErrIsNil: true,
 			route: core.NewHTTPRoute(gwv1.HTTPRoute{
-				ObjectMeta: apimachineryv1.ObjectMeta{
+				ObjectMeta: metav1.ObjectMeta{
 					Name:      "service1",
 					Namespace: "default",
 				},
@@ -1488,7 +1488,7 @@ func Test_RuleModelBuild(t *testing.T) {
 			name:         "rule priority, default assignment",
 			wantErrIsNil: true,
 			route: core.NewHTTPRoute(gwv1.HTTPRoute{
-				ObjectMeta: apimachineryv1.ObjectMeta{
+				ObjectMeta: metav1.ObjectMeta{
 					Name:      "service1",
 					Namespace: "default",
 				},
@@ -1557,7 +1557,7 @@ func Test_RuleModelBuild(t *testing.T) {
 			name:         "rule priority, annotation override",
 			wantErrIsNil: true,
 			route: core.NewHTTPRoute(gwv1.HTTPRoute{
-				ObjectMeta: apimachineryv1.ObjectMeta{
+				ObjectMeta: metav1.ObjectMeta{
 					Name:      "service1",
 					Namespace: "default",
 					Annotations: map[string]string{
@@ -1630,7 +1630,7 @@ func Test_RuleModelBuild(t *testing.T) {
 			name:         "rule priority, invalid annotation",
 			wantErrIsNil: true,
 			route: core.NewHTTPRoute(gwv1.HTTPRoute{
-				ObjectMeta: apimachineryv1.ObjectMeta{
+				ObjectMeta: metav1.ObjectMeta{
 					Name:      "service1",
 					Namespace: "default",
 					Annotations: map[string]string{
@@ -1688,7 +1688,7 @@ func Test_RuleModelBuild(t *testing.T) {
 			k8sClient := testclient.NewClientBuilder().WithScheme(k8sSchema).Build()
 
 			svc := corev1.Service{
-				ObjectMeta: apimachineryv1.ObjectMeta{
+				ObjectMeta: metav1.ObjectMeta{
 					Name:      string(backendRef1.Name),
 					Namespace: "default",
 				},
@@ -1739,7 +1739,7 @@ func grantCrossNamespaceRefs(t *testing.T, c client.Client, route core.Route) {
 			}
 			seen[ns] = true
 			assert.NoError(t, c.Create(context.TODO(), &gwv1.ReferenceGrant{
-				ObjectMeta: apimachineryv1.ObjectMeta{Name: "allow-" + route.Namespace(), Namespace: ns},
+				ObjectMeta: metav1.ObjectMeta{Name: "allow-" + route.Namespace(), Namespace: ns},
 				Spec: gwv1.ReferenceGrantSpec{
 					From: []gwv1.ReferenceGrantFrom{{
 						Group:     gwv1.GroupName,
@@ -1778,7 +1778,7 @@ func Test_RuleModelBuild_WithAndWithoutAdditionalTagsAnnotation(t *testing.T) {
 		{
 			name: "HTTPRoute with additional tags annotation",
 			route: core.NewHTTPRoute(gwv1.HTTPRoute{
-				ObjectMeta: apimachineryv1.ObjectMeta{
+				ObjectMeta: metav1.ObjectMeta{
 					Name:      "route-with-tags",
 					Namespace: "default",
 					Annotations: map[string]string{
@@ -1815,7 +1815,7 @@ func Test_RuleModelBuild_WithAndWithoutAdditionalTagsAnnotation(t *testing.T) {
 		{
 			name: "HTTPRoute without additional tags annotation",
 			route: core.NewHTTPRoute(gwv1.HTTPRoute{
-				ObjectMeta: apimachineryv1.ObjectMeta{
+				ObjectMeta: metav1.ObjectMeta{
 					Name:      "route-no-tags",
 					Namespace: "default",
 				},
@@ -1856,7 +1856,7 @@ func Test_RuleModelBuild_WithAndWithoutAdditionalTagsAnnotation(t *testing.T) {
 			k8sClient := testclient.NewClientBuilder().WithScheme(k8sSchema).Build()
 
 			svc := corev1.Service{
-				ObjectMeta: apimachineryv1.ObjectMeta{
+				ObjectMeta: metav1.ObjectMeta{
 					Name:      string(backendRef1.Name),
 					Namespace: "default",
 				},
@@ -1993,7 +1993,7 @@ func Test_ServiceImportAnnotationMapping(t *testing.T) {
 			}
 
 			serviceImport := &anv1alpha1.ServiceImport{
-				ObjectMeta: apimachineryv1.ObjectMeta{
+				ObjectMeta: metav1.ObjectMeta{
 					Name:        tt.serviceImportName,
 					Namespace:   "default",
 					Annotations: annotations,
@@ -2012,7 +2012,7 @@ func Test_ServiceImportAnnotationMapping(t *testing.T) {
 
 			// Create HTTPRoute that references the ServiceImport
 			route := core.NewHTTPRoute(gwv1.HTTPRoute{
-				ObjectMeta: apimachineryv1.ObjectMeta{
+				ObjectMeta: metav1.ObjectMeta{
 					Name:      "test-route",
 					Namespace: "default",
 				},
@@ -2107,9 +2107,9 @@ func Test_RuleModelBuild_ExternalTargetGroup(t *testing.T) {
 	const svcImportName = "external-import"
 
 	newRoute := func(grpc, deleting bool) core.Route {
-		om := apimachineryv1.ObjectMeta{Name: "test-route", Namespace: "default"}
+		om := metav1.ObjectMeta{Name: "test-route", Namespace: "default"}
 		if deleting {
-			now := apimachineryv1.Now()
+			now := metav1.Now()
 			om.DeletionTimestamp = &now
 			om.Finalizers = []string{"test-finalizer"}
 		}
@@ -2340,7 +2340,7 @@ func Test_RuleModelBuild_ExternalTargetGroup(t *testing.T) {
 			k8sClient := testclient.NewClientBuilder().WithScheme(k8sSchema).Build()
 
 			serviceImport := &anv1alpha1.ServiceImport{
-				ObjectMeta: apimachineryv1.ObjectMeta{
+				ObjectMeta: metav1.ObjectMeta{
 					Name:        svcImportName,
 					Namespace:   "default",
 					Annotations: tt.annotations,
@@ -2409,7 +2409,7 @@ func Test_RuleModelBuild_MissingServiceImport_WithClaim(t *testing.T) {
 	var httpSectionName gwv1.SectionName = "http"
 
 	newRoute := func(serviceNameOverride string) core.Route {
-		om := apimachineryv1.ObjectMeta{Name: "test-route", Namespace: "default"}
+		om := metav1.ObjectMeta{Name: "test-route", Namespace: "default"}
 		if serviceNameOverride != "" {
 			om.Annotations = map[string]string{
 				"application-networking.k8s.aws/service-name-override": serviceNameOverride,

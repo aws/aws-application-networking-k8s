@@ -18,7 +18,7 @@ package v1alpha1
 
 import (
 	corev1 "k8s.io/api/core/v1"
-	apimachineryv1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 // +genclient
@@ -27,9 +27,9 @@ import (
 // ServiceExport declares that the Service with the same name and namespace
 // as this export should be consumable from other clusters.
 type ServiceExport struct {
-	apimachineryv1.TypeMeta `json:",inline"`
+	metav1.TypeMeta `json:",inline"`
 	// +optional
-	apimachineryv1.ObjectMeta `json:"metadata,omitempty"`
+	metav1.ObjectMeta `json:"metadata,omitempty"`
 	// spec defines the desired state of ServiceExport
 	// +optional
 	Spec ServiceExportSpec `json:"spec,omitempty"`
@@ -99,7 +99,7 @@ type ServiceExportCondition struct {
 	// +kubebuilder:validation:Enum=True;False;Unknown
 	Status corev1.ConditionStatus `json:"status"`
 	// +optional
-	LastTransitionTime *apimachineryv1.Time `json:"lastTransitionTime,omitempty"`
+	LastTransitionTime *metav1.Time `json:"lastTransitionTime,omitempty"`
 	// +optional
 	Reason *string `json:"reason,omitempty"`
 	// +optional
@@ -110,10 +110,10 @@ type ServiceExportCondition struct {
 
 // ServiceExportList represents a list of endpoint slices
 type ServiceExportList struct {
-	apimachineryv1.TypeMeta `json:",inline"`
+	metav1.TypeMeta `json:",inline"`
 	// Standard list metadata.
 	// +optional
-	apimachineryv1.ListMeta `json:"metadata,omitempty"`
+	metav1.ListMeta `json:"metadata,omitempty"`
 	// List of endpoint slices
 	// +listType=set
 	Items []ServiceExport `json:"items"`

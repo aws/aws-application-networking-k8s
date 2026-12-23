@@ -28,7 +28,7 @@ import (
 	k8swebhook "sigs.k8s.io/controller-runtime/pkg/webhook"
 	gwv1alpha2 "sigs.k8s.io/gateway-api/apis/v1alpha2"
 
-	"github.com/aws/aws-application-networking-k8s/pkg/aws"
+	pkg_aws "github.com/aws/aws-application-networking-k8s/pkg/aws"
 	"github.com/aws/aws-application-networking-k8s/pkg/utils/gwlog"
 
 	// Import all Kubernetes client auth plugins (e.g. Azure, GCP, OIDC, etc.)
@@ -39,6 +39,7 @@ import (
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
 
 	"github.com/aws/aws-application-networking-k8s/pkg/controllers"
@@ -171,9 +172,11 @@ func main() {
 		"LogLevel", logLevel,
 		"DisableTaggingServiceAPI", config.DisableTaggingServiceAPI,
 		"ReconcileDefaultResyncInterval", config.ReconcileDefaultResyncInterval,
+		"MakeBeforeBreakTargets", config.MakeBeforeBreakTargets,
+		"MakeBeforeBreakTargetsTimeout", config.MakeBeforeBreakTargetsTimeout,
 	)
 
-	cloud, err := aws.NewCloud(log.Named("cloud"), aws.CloudConfig{
+	cloud, err := pkg_aws.NewCloud(log.Named("cloud"), pkg_aws.CloudConfig{
 		VpcId:                     config.VpcID,
 		AccountId:                 config.AccountID,
 		Region:                    config.Region,
@@ -201,6 +204,8 @@ func main() {
 
 	mgr, err := ctrl.NewManager(ctrl.GetConfigOrDie(), ctrl.Options{
 		Scheme: scheme,
+		// Nothing reads managedFields, and they are a large share of every cached object.
+		Cache: cache.Options{DefaultTransform: cache.TransformStripManagedFields()},
 		Metrics: metricsserver.Options{
 			BindAddress: metricsAddr,
 		},

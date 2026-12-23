@@ -109,10 +109,7 @@ func (c *IAMAuthPolicyController) Reconcile(ctx context.Context, req ctrl.Reques
 	}()
 
 	recErr := c.reconcile(ctx, req)
-	if recErr != nil {
-		c.log.Infow(ctx, "reconcile error", "name", req.Name, "message", recErr.Error())
-	}
-	res, retryErr := lattice_runtime.HandleReconcileError(recErr)
+	res, retryErr := handleReconcileError(ctx, c.log, req.Name, recErr)
 	if res.RequeueAfter != 0 {
 		c.log.Infow(ctx, "requeue request", "name", req.Name, "requeueAfter", res.RequeueAfter)
 	} else if retryErr != nil && !errors.Is(retryErr, reconcile.TerminalError(nil)) {

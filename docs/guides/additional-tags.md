@@ -25,6 +25,7 @@ kind: ServiceExport
 metadata:
   name: payment-service
   annotations:
+    application-networking.k8s.aws/federation: amazon-vpc-lattice
     application-networking.k8s.aws/tags: "Environment=Production,Service=Payment" 
 spec:
   # ... rest of spec

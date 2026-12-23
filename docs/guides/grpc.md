@@ -122,6 +122,8 @@ You can route gRPC traffic to services running in other clusters using `ServiceE
    kind: ServiceExport
    metadata:
      name: greeter-grpc-server
+     annotations:
+       application-networking.k8s.aws/federation: amazon-vpc-lattice
    spec:
      exportedPorts:
      - port: 50051

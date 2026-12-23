@@ -3,7 +3,7 @@ package eventhandlers
 import (
 	"context"
 
-	"github.com/aws/aws-application-networking-k8s/pkg/apis/applicationnetworking/v1alpha1"
+	anv1alpha1 "github.com/aws/aws-application-networking-k8s/pkg/apis/applicationnetworking/v1alpha1"
 	"github.com/aws/aws-application-networking-k8s/pkg/k8s"
 	"github.com/aws/aws-application-networking-k8s/pkg/utils/gwlog"
 
@@ -25,7 +25,7 @@ func NewVpcAssociationPolicyEventHandler(log gwlog.Logger, client client.Client)
 
 func (h *vpcAssociationPolicyEventHandler) MapToGateway() handler.EventHandler {
 	return handler.EnqueueRequestsFromMapFunc(func(ctx context.Context, obj client.Object) []reconcile.Request {
-		if vap, ok := obj.(*v1alpha1.VpcAssociationPolicy); ok {
+		if vap, ok := obj.(*anv1alpha1.VpcAssociationPolicy); ok {
 			if gw := h.mapper.VpcAssociationPolicyToGateway(ctx, vap); gw != nil {
 				return []reconcile.Request{{NamespacedName: k8s.NamespacedName(gw)}}
 			}
