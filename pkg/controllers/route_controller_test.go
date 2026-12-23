@@ -962,6 +962,96 @@ func TestRouteReconciler_DeleteRoute_ExternalTgFinalizerNotStranded(t *testing.T
 	}
 }
 
+type gatewayAddressProbeDeployer struct {
+	client    client.Client
+	gwName    client.ObjectKey
+	called    bool
+	addresses []gwv1.GatewayStatusAddress
+}
+
+func (d *gatewayAddressProbeDeployer) Deploy(ctx context.Context, stack core.Stack) error {
+	d.called = true
+	gw := &gwv1.Gateway{}
+	if err := d.client.Get(ctx, d.gwName, gw); err != nil {
+		return err
+	}
+	d.addresses = gw.Status.Addresses
+	return nil
+}
+
+func TestRouteReconciler_DeleteRoute_DropsGatewayAddressBeforeLatticeDelete(t *testing.T) {
+	config.VpcID = "my-vpc"
+	config.ClusterName = "my-cluster"
+	ctx := context.TODO()
+	c := gomock.NewController(t)
+	defer c.Finish()
+
+	k8sScheme := runtime.NewScheme()
+	clientgoscheme.AddToScheme(k8sScheme)
+	gwv1.Install(k8sScheme)
+	gwv1alpha2.Install(k8sScheme)
+	discoveryv1.AddToScheme(k8sScheme)
+	anv1alpha1.Install(k8sScheme)
+	addOptionalCRDs(k8sScheme)
+
+	hostname := gwv1.HostnameAddressType
+	gw := &gwv1.Gateway{
+		ObjectMeta: metav1.ObjectMeta{Name: "my-gateway", Namespace: "ns1"},
+		Spec: gwv1.GatewaySpec{
+			GatewayClassName: "amazon-vpc-lattice",
+			Listeners:        []gwv1.Listener{{Name: "http", Protocol: "HTTP", Port: 80}},
+		},
+		Status: gwv1.GatewayStatus{
+			Addresses: []gwv1.GatewayStatusAddress{{Type: &hostname, Value: "my-route.lattice.aws"}},
+		},
+	}
+	now := metav1.Now()
+	route := &gwv1.HTTPRoute{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:              "my-route",
+			Namespace:         "ns1",
+			DeletionTimestamp: &now,
+			Finalizers:        []string{"httproute.k8s.aws/resources"},
+			Annotations:       map[string]string{LatticeAssignedDomainName: "my-route.lattice.aws"},
+		},
+		Spec: gwv1.HTTPRouteSpec{
+			CommonRouteSpec: gwv1.CommonRouteSpec{ParentRefs: []gwv1.ParentReference{{Name: "my-gateway"}}},
+		},
+	}
+	gwClass := &gwv1.GatewayClass{
+		ObjectMeta: metav1.ObjectMeta{Name: "amazon-vpc-lattice"},
+		Spec:       gwv1.GatewayClassSpec{ControllerName: config.LatticeGatewayControllerName},
+	}
+	k8sClient := testclient.NewClientBuilder().
+		WithScheme(k8sScheme).
+		WithObjects(gwClass, gw, route).
+		WithStatusSubresource(&gwv1.HTTPRoute{}, &gwv1.Gateway{}).
+		Build()
+
+	mockEventRecorder := mock_client.NewMockEventRecorder(c)
+	mockEventRecorder.EXPECT().Event(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).AnyTimes()
+
+	brTgBuilder := gateway.NewBackendRefTargetGroupBuilder(gwlog.FallbackLogger, k8sClient)
+	deployer := &gatewayAddressProbeDeployer{client: k8sClient, gwName: k8s.NamespacedName(gw)}
+	rc := routeReconciler{
+		routeType:        core.HttpRouteType,
+		log:              gwlog.FallbackLogger,
+		client:           k8sClient,
+		scheme:           k8sScheme,
+		finalizerManager: k8s.NewDefaultFinalizerManager(k8sClient),
+		eventRecorder:    mockEventRecorder,
+		modelBuilder:     gateway.NewLatticeServiceBuilder(gwlog.FallbackLogger, k8sClient, brTgBuilder, nil, mocks.NewMockLattice(c)),
+		stackDeployer:    deployer,
+		stackMarshaller:  deploy.NewDefaultStackMarshaller(),
+	}
+
+	_, err := rc.Reconcile(ctx, reconcile.Request{NamespacedName: k8s.NamespacedName(route)})
+
+	assert.NoError(t, err)
+	assert.True(t, deployer.called, "the Lattice delete must run")
+	assert.Empty(t, deployer.addresses, "deleted route's address must be gone from the gateway before the Lattice delete")
+}
+
 func TestRouteReconciler_UpsertRoute_ExternalTgClientReachesGetTargetGroup(t *testing.T) {
 	config.VpcID = "my-vpc"
 	config.ClusterName = "my-cluster"
