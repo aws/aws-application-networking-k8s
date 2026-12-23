@@ -186,7 +186,7 @@ func (r *accessLogPolicyReconciler) reconcileUpsert(ctx context.Context, alp *an
 		return r.updateAccessLogPolicyStatus(ctx, alp, gwv1.PolicyReasonInvalid, message)
 	}
 
-	targetRefNamespace := k8s.NamespaceOrDefault(alp.Spec.TargetRef.Namespace)
+	targetRefNamespace := k8s.NamespaceOrDefault(alp.Spec.TargetRef.Namespace, alp.Namespace)
 	if targetRefNamespace != alp.Namespace {
 		message := fmt.Sprintf("The targetRef's namespace, \"%s\", does not match the Access Log Policy's"+
 			" namespace, \"%s\"", targetRefNamespace, alp.Namespace)
@@ -246,7 +246,7 @@ func (r *accessLogPolicyReconciler) reconcileUpsert(ctx context.Context, alp *an
 func (r *accessLogPolicyReconciler) targetRefExists(ctx context.Context, alp *anv1alpha1.AccessLogPolicy) (bool, metav1.Object, error) {
 	targetRefNamespacedName := types.NamespacedName{
 		Name:      string(alp.Spec.TargetRef.Name),
-		Namespace: k8s.NamespaceOrDefault(alp.Spec.TargetRef.Namespace),
+		Namespace: k8s.NamespaceOrDefault(alp.Spec.TargetRef.Namespace, alp.Namespace),
 	}
 
 	var err error

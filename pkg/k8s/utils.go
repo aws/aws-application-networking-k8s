@@ -82,9 +82,12 @@ func NamespacedName(obj client.Object) types.NamespacedName {
 	}
 }
 
-func NamespaceOrDefault(namespace *gwv1.Namespace) string {
+// NamespaceOrDefault returns the namespace of a reference, or defaultNamespace
+// when the reference doesn't set one. Gateway API infers the local namespace in
+// that case, so callers should pass the namespace of the referring object.
+func NamespaceOrDefault(namespace *gwv1.Namespace, defaultNamespace string) string {
 	if namespace == nil {
-		return "default"
+		return defaultNamespace
 	}
 	return string(*namespace)
 }
