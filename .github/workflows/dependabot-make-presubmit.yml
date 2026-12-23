@@ -38,10 +38,11 @@ jobs:
           ref: ${{ github.head_ref }}
           token: ${{ secrets.GITHUB_TOKEN }}
 
+      - run: sed -En 's/^go[[:space:]]+([[:digit:].]+)$/GO_VERSION=\1/p' go.mod >> "$GITHUB_ENV"
       - name: Setup Go
         uses: actions/setup-go@v7
         with:
-          go-version: '1.x'
+          go-version: ${{ env.GO_VERSION }}
 
       - name: Install dependencies
         run: |
