@@ -149,7 +149,8 @@ drift-e2e-test: ## Run drift detection e2e tests (requires RECONCILE_DEFAULT_RES
 
 conformance-test-namespace := "conformance-test"
 conformance-helm-release := "gateway-api-controller"
-conformance-helm-chart := "oci://public.ecr.aws/aws-application-networking-k8s/aws-gateway-controller-chart"
+CONFORMANCE_HELM_CHART ?= oci://public.ecr.aws/aws-application-networking-k8s/aws-gateway-controller-chart
+CONFORMANCE_HELM_ARGS ?= --version $(CONTROLLER_VERSION)
 conformance-helm-namespace := "aws-application-networking-system"
 
 .PHONY: conformance-test
@@ -167,13 +168,13 @@ endif
 	@echo "Installing Gateway API CRDs at $(GATEWAY_API_VERSION)..."
 	-@kubectl delete validatingadmissionpolicybinding safe-upgrades.gateway.networking.k8s.io 2>/dev/null
 	-@kubectl delete validatingadmissionpolicy safe-upgrades.gateway.networking.k8s.io 2>/dev/null
-	-@kubectl get crds -o name | grep gateway.networking.k8s.io | xargs -r kubectl delete 2>/dev/null
-	-@kubectl get crds -o name | grep gateway.networking.x-k8s.io | xargs -r kubectl delete 2>/dev/null
+	-@kubectl get crds -o name | grep gateway.networking.k8s.io | xargs -r kubectl delete --timeout=5m 2>/dev/null
+	-@kubectl get crds -o name | grep gateway.networking.x-k8s.io | xargs -r kubectl delete --timeout=5m 2>/dev/null
 	kubectl apply --server-side --force-conflicts -f https://github.com/kubernetes-sigs/gateway-api/releases/download/$(GATEWAY_API_VERSION)/experimental-install.yaml
 ifdef INSTALL_CONTROLLER
 	@echo "Installing controller $(CONTROLLER_VERSION) via Helm..."
-	helm install $(conformance-helm-release) $(conformance-helm-chart) \
-		--version $(CONTROLLER_VERSION) \
+	helm install $(conformance-helm-release) $(CONFORMANCE_HELM_CHART) \
+		$(CONFORMANCE_HELM_ARGS) \
 		--namespace $(conformance-helm-namespace) \
 		--set=serviceAccount.create=false \
 		--set=defaultServiceNetwork=conformance-test \
@@ -205,17 +206,16 @@ endif
 	kubectl cp test/conformance/conformance.test $(conformance-test-namespace)/conformance-runner:/conformance.test
 	kubectl cp test/conformance/skip-tests.yaml $(conformance-test-namespace)/conformance-runner:/skip-tests.yaml
 	kubectl exec conformance-runner -n $(conformance-test-namespace) -- chmod +x /conformance.test
-	@kubectl exec conformance-runner -n $(conformance-test-namespace) -- \
-		env CONTROLLER_VERSION=$(CONTROLLER_VERSION) REPORT_OUTPUT=/report.yaml \
-		/conformance.test \
-		-test.v \
-		-test.timeout 120m \
-		-test.run TestConformance \
-		|| true
-	@echo "Copying conformance report..."
-	-@kubectl cp $(conformance-test-namespace)/conformance-runner:/report.yaml ./conformance-report.yaml
-	@echo "Report saved to conformance-report.yaml"
+	@rc=0; \
+		kubectl exec conformance-runner -n $(conformance-test-namespace) -- \
+			env CONTROLLER_VERSION=$(CONTROLLER_VERSION) REPORT_OUTPUT=/report.yaml \
+			/conformance.test -test.v -test.timeout 120m -test.run TestConformance || rc=$$?; \
+		echo $$rc > test/conformance/.exit-code; \
+		echo "Copying conformance report..."; \
+		kubectl cp $(conformance-test-namespace)/conformance-runner:/report.yaml ./conformance-report.yaml \
+			&& echo "Report saved to conformance-report.yaml" || echo "Could not copy conformance report"
 	@$(MAKE) conformance-clean
+	@rc=$$(cat test/conformance/.exit-code); rm -f test/conformance/.exit-code; exit $$rc
 
 .PHONY: conformance-clean
 conformance-clean: ## Delete resources created by conformance tests
@@ -223,6 +223,7 @@ conformance-clean: ## Delete resources created by conformance tests
 	-@kubectl delete pod conformance-runner -n $(conformance-test-namespace) --force
 	-@kubectl delete clusterrolebinding conformance-runner-admin
 	-@kubectl delete namespace $(conformance-test-namespace)
+	-@kubectl get namespaces -o name | grep 'gateway-conformance-' | xargs -r kubectl delete --timeout=5m
 	-@helm uninstall $(conformance-helm-release) --namespace $(conformance-helm-namespace) 2>/dev/null
 	-@rm -rf gateway-api
 	-@rm -f test/conformance/conformance.test

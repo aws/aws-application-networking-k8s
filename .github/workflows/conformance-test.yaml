@@ -1,0 +1,189 @@
+name: Run Gateway API conformance tests
+
+# ================================================================
+# Purpose: Run the Gateway API conformance suite against the latest published
+#          release of the controller (newest vX.Y.Z git tag, installed from its
+#          published chart and image) on a dedicated EKS cluster. The test
+#          wrapper, skip list and Gateway API version come from the dispatched
+#          commit. See test/conformance/README.md.
+#
+# Triggers:
+#   - workflow_dispatch (the environment only allows main)
+#
+# Permissions:
+#   - workflow: permissions: {} (start from zero)
+#   - job: id-token:write (AWS OIDC), contents:read
+#
+# Required secrets (environment "conformance-test"):
+#   - AWS_DEFAULT_REGION
+#   - CLUSTER_NAME
+#   - INTEGRATION_TEST_IAM_ROLE
+#
+# The cluster must be dedicated to this workflow: its VPC must be associated
+# with the VPC Lattice service network "conformance-test", and the service
+# account aws-application-networking-system/gateway-api-controller must
+# already exist with permissions for the controller.
+# ================================================================
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: conformance-test
+  cancel-in-progress: false
+
+env:
+  PUBLIC_REGISTRY: public.ecr.aws/aws-application-networking-k8s
+
+jobs:
+  conformance:
+    if: github.repository == 'aws/aws-application-networking-k8s'
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    environment: conformance-test
+    permissions:
+      id-token: write
+      contents: read
+    env:
+      AWS_DEFAULT_REGION: ${{ secrets.AWS_DEFAULT_REGION }}
+      REGION: ${{ secrets.AWS_DEFAULT_REGION }}
+      CLUSTER_NAME: ${{ secrets.CLUSTER_NAME }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Setup Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Select release and chart
+        run: |
+          set -euo pipefail
+          tag="$(git ls-remote --tags --refs "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
+            | sed 's#.*refs/tags/##' | { grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' || true; } | sort -V | tail -1)"
+          if [[ -z "$tag" ]]; then
+            echo "::error::No release tag found"
+            exit 1
+          fi
+          helm pull "oci://${PUBLIC_REGISTRY}/aws-gateway-controller-chart" \
+            --version "$tag" --untar --untardir "$RUNNER_TEMP/chart"
+          docker buildx imagetools inspect "${PUBLIC_REGISTRY}/aws-gateway-controller:${tag}" > /dev/null
+          {
+            echo "CONTROLLER_VERSION=${tag}"
+            echo "CHART_DIR=$(dirname "$(find "$RUNNER_TEMP/chart" -name Chart.yaml | head -1)")"
+            echo "HELM_ARGS=--skip-crds --set=image.tag=${tag}"
+            echo "GATEWAY_API_VERSION=$(awk '$1=="sigs.k8s.io/gateway-api"{print $2}' go.mod)"
+          } >> "$GITHUB_ENV"
+
+      - name: Setup AWS credentials
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ secrets.INTEGRATION_TEST_IAM_ROLE }}
+          role-duration-seconds: 14400
+          aws-region: ${{ secrets.AWS_DEFAULT_REGION }}
+
+      - name: Setup cluster credentials
+        run: aws eks update-kubeconfig --name "$CLUSTER_NAME" --region "$REGION"
+
+      # CRDs are owned by kubectl on the shared cluster; Helm 4 server-side apply would conflict.
+      - name: Install controller CRDs
+        run: kubectl apply --server-side --force-conflicts -f "$CHART_DIR/crds"
+
+      - name: Reset leftovers from earlier runs
+        run: make conformance-clean
+
+      - name: Run conformance tests
+        run: |
+          set +e
+          (
+            until kubectl get pods -n aws-application-networking-system -l app.kubernetes.io/instance=gateway-api-controller -o name 2>/dev/null | grep -q .; do sleep 2; done
+            since=()
+            while true; do
+              kubectl logs -f -n aws-application-networking-system -l app.kubernetes.io/instance=gateway-api-controller --prefix --tail=-1 ${since[@]+"${since[@]}"} >> controller.log 2>&1
+              since=(--since=10s)
+              sleep 3
+            done
+          ) &
+          logger=$!
+          make conformance-test INSTALL_CONTROLLER=true \
+            CONFORMANCE_HELM_CHART="$CHART_DIR" CONFORMANCE_HELM_ARGS="$HELM_ARGS" 2>&1 | tee conformance-test.log
+          rc=${PIPESTATUS[0]}
+          kill "$logger"
+          exit "$rc"
+
+      - name: Summarize results
+        if: always()
+        run: |
+          {
+            echo "### Conformance (${CONTROLLER_VERSION:-unknown}, Gateway API ${GATEWAY_API_VERSION:-unknown})"
+            if [[ -f conformance-report.yaml ]]; then
+              yq '.profiles[] | "- " + .name + ": " + .core.result' conformance-report.yaml
+            else
+              echo "No conformance report was produced."
+            fi
+            if [[ -f conformance-test.log ]]; then
+              yq '.[] | .name + "\t" + .reason' test/conformance/skip-tests.yaml > skip-reasons.tsv
+              awk -f - skip-reasons.tsv conformance-test.log <<'AWK'
+          FNR == NR { split($0, f, "\t"); skipReason[f[1]] = f[2]; next }
+          match($0, /^    conformance\.go:[0-9]+: Skipping [A-Za-z0-9]+: /) {
+            name = $3; sub(/:$/, "", name); reason[name] = substr($0, RLENGTH + 1)
+          }
+          /^--- (PASS|FAIL): TestConformance \(/ { finished = 1 }
+          match($0, /^    --- (PASS|FAIL|SKIP): TestConformance\/[A-Za-z0-9]+ \(/) {
+            name = $3; sub(/^TestConformance\//, "", name); res = $2; sub(/:$/, "", res)
+            dur = $4; gsub(/[()]/, "", dur)
+            order[++n] = name; result[name] = res; duration[name] = dur
+          }
+          match($0, /^        --- FAIL: TestConformance\/[A-Za-z0-9]+\/[^ ]+ \(/) {
+            split($3, parts, "/"); failedSub[parts[2]] = failedSub[parts[2]] "<br>" parts[3]
+          }
+          END {
+            if (!finished) print "\n:warning: The suite did not finish, so the results below are incomplete."
+            for (i = 1; i <= n; i++) {
+              t = order[i]
+              if (result[t] == "SKIP" && reason[t] != "test explicitly skipped") { unsupported[++u] = t; continue }
+              count[result[t]]++
+            }
+            printf "\n**%d passed, %d failed, %d skipped, %d not supported**\n\n", count["PASS"], count["FAIL"], count["SKIP"], u
+            print "| Test | Result | Details |"
+            print "| - | - | - |"
+            split("FAIL PASS SKIP", groups, " ")
+            for (g = 1; g <= 3; g++) for (i = 1; i <= n; i++) {
+              t = order[i]
+              if (result[t] != groups[g] || (result[t] == "SKIP" && reason[t] != "test explicitly skipped")) continue
+              if (result[t] == "FAIL") printf "| %s | :x: fail | %s%s |\n", t, duration[t], failedSub[t]
+              else if (result[t] == "PASS") printf "| %s | :white_check_mark: pass | %s |\n", t, duration[t]
+              else printf "| %s | skipped | %s |\n", t, skipReason[t]
+            }
+            if (u > 0) {
+              print "\n<details><summary>Not supported (" u ")</summary>\n"
+              for (i = 1; i <= u; i++) printf "- %s: %s\n", unsupported[i], reason[unsupported[i]]
+              print "\n</details>"
+            }
+          }
+          AWK
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # Artifacts are not masked, so only the report is uploaded. Controller logs hold the account, cluster and VPC IDs.
+      - name: Show controller logs on failure
+        if: failure()
+        run: tail -n 500 controller.log || true
+
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: conformance
+          path: conformance-report.yaml
+          if-no-files-found: ignore
+
+      - name: Cleanup
+        if: always()
+        run: make conformance-clean
