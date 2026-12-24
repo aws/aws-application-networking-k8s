@@ -78,8 +78,8 @@ jobs:
           fi
           sha="$(git rev-parse "refs/tags/${RELEASE_VERSION}^{commit}")"
           base="$(git rev-parse "${sha}^")"
-          if ! git merge-base --is-ancestor "$sha" "origin/release-${RELEASE_VERSION}"; then
-            echo "::error::Tag ${RELEASE_VERSION} is not on branch release-${RELEASE_VERSION}"
+          if [[ "$(git rev-parse "origin/release-${RELEASE_VERSION}")" != "$sha" ]]; then
+            echo "::error::Branch release-${RELEASE_VERSION} does not point at tag ${RELEASE_VERSION}"
             exit 1
           fi
           if ! git merge-base --is-ancestor "$base" origin/main; then
@@ -277,6 +277,8 @@ jobs:
     uses: ./.github/workflows/conformance-test.yaml
     with:
       version: ${{ inputs.version }}
+    # Without this the called job does not get its own environment's secrets.
+    secrets: inherit
     permissions:
       id-token: write
       contents: read
