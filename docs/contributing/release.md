@@ -29,14 +29,22 @@ Publishing never overwrites an image or chart that already exists for the versio
 
 ## Repository setup
 
-- Environment `release`: required reviewers, "Prevent self-review" on, deployment branches limited to `main`, and secret `RELEASE_PUBLISH_ROLE`.
-- `RELEASE_PUBLISH_ROLE` is an IAM role in the account that owns the public ECR registry. Its trust policy allows `sts:AssumeRoleWithWebIdentity`
-  from the GitHub OIDC provider with `StringEquals` on `token.actions.githubusercontent.com:aud` = `sts.amazonaws.com` and
-  `token.actions.githubusercontent.com:sub` = `repo:aws/aws-application-networking-k8s:environment:release`. It needs
-  `ecr-public:GetAuthorizationToken`, `sts:GetServiceBearerToken`, and `ecr-public:DescribeImages`, `BatchCheckLayerAvailability`, `InitiateLayerUpload`,
-  `UploadLayerPart`, `CompleteLayerUpload`, `PutImage` on the `aws-gateway-controller` and `aws-gateway-controller-chart` repositories.
-- Environment `conformance-test`, as described in `test/conformance/README.md`.
-- Recommended: a tag ruleset on `refs/tags/v*` that blocks updates and deletions.
+- Environment `release`: required reviewers (a small maintainer team), "Prevent self-review" on, administrators cannot bypass,
+  deployment branches "Selected branches and tags" with exactly one branch rule `main` and no tag rules, and secret `RELEASE_PUBLISH_ROLE`.
+- `RELEASE_PUBLISH_ROLE` is an IAM role in the account that owns the public ECR registry, used only by this workflow. Its trust policy allows
+  `sts:AssumeRoleWithWebIdentity` from the GitHub OIDC provider with `StringEquals` on all of:
+    - `token.actions.githubusercontent.com:aud` = `sts.amazonaws.com`
+    - `token.actions.githubusercontent.com:sub` = `repo:aws/aws-application-networking-k8s:environment:release`
+    - `token.actions.githubusercontent.com:ref` = `refs/heads/main`
+    - `token.actions.githubusercontent.com:job_workflow_ref` = `aws/aws-application-networking-k8s/.github/workflows/release-publish.yaml@refs/heads/main`
+
+  It needs `ecr-public:GetAuthorizationToken`, `sts:GetServiceBearerToken`, and `ecr-public:DescribeImages`, `BatchCheckLayerAvailability`,
+  `InitiateLayerUpload`, `UploadLayerPart`, `CompleteLayerUpload`, `PutImage` on the `aws-gateway-controller` and `aws-gateway-controller-chart` repositories.
+- Environment `conformance-test`, as described in `test/conformance/README.md`, with its own role (not the e2e or release role) whose trust uses
+  `environment:conformance-test` and the same `ref` and `job_workflow_ref` conditions for `conformance-test.yaml`.
+- Branch `main`: required review that is dismissed or re-requested on new pushes, merge queue required, no bypass for writers,
+  and "Allow GitHub Actions to create and approve pull requests" off.
+- A tag ruleset on `refs/tags/v*` that blocks updates and deletions (not creation: Prepare release creates the tag).
 
 To test the workflows on a fork, set environment secrets `CHART_REGISTRY` and `IMAGE_REPOSITORY` to a private ECR registry and repository in both
-`release` and `conformance-test` (they must match), and remove the `github.repository` conditions on a test branch.
+`release` and `conformance-test` (they must match), and remove the `github.repository` and `refs/heads/main` conditions on a test branch.
