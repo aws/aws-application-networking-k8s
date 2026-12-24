@@ -2047,7 +2047,8 @@ resource configurations associated with the service network (<code>privateDnsEna
 <p>When attaching a VpcAssociationPolicy to a resource, the following restrictions apply:</p>
 <ul>
 <li>Policies must be attached to <em>Gateway</em> resource.</li>
-<li>The attached resource must exist in the same namespace as the policy resource.</li>
+<li>The attached resource must exist in the same namespace as the policy resource. A policy whose <code>targetRef.namespace</code>
+  differs from its own namespace is marked <code>Invalid</code>.</li>
 </ul>
 <p>The security group and private DNS settings will not take effect if:</p>
 <ul>
@@ -2059,6 +2060,14 @@ resource configurations associated with the service network (<code>privateDnsEna
 <li>On a RAM-shared service network the controller creates a missing association with the policy's settings, but it
   never updates security groups or tags of an existing association, and never updates private DNS settings of or
   deletes an association it did not create.</li>
+<li>The controller only creates, updates, or deletes a VPC association when a Gateway managed by this controller in
+  the policy's namespace maps to the target service network, so a policy whose <code>targetRef</code> names a service network
+  owned by another namespace's Gateway is a no-op. Anyone who can create such a Gateway (and, in
+  <code>ServiceNetworkOverrideMode</code>, any Gateway, since all map to the default service network) controls that service
+  network's association, so limit Gateway creation to trusted operators.</li>
+<li>Delete the VpcAssociationPolicy before its Gateway. The controller blocks the Gateway's deletion until the policy
+  is gone, so that the policy's finalizer can remove the VPC association before the Gateway (and its service-network
+  mapping) disappears.</li>
 <li>The association created at controller start-up for <code>DEFAULT_SERVICE_NETWORK</code> is created without private DNS.</li>
 </ul>
 <h3 id="private-dns-for-custom-domain-names">Private DNS for custom domain names<a class="headerlink" href="#private-dns-for-custom-domain-names" title="Permanent link">&para;</a></h3>
