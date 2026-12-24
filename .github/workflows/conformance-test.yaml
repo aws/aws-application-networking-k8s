@@ -1,14 +1,15 @@
 name: Run Gateway API conformance tests
 
 # ================================================================
-# Purpose: Run the Gateway API conformance suite against the latest published
-#          release of the controller (newest vX.Y.Z git tag, installed from its
-#          published chart and image) on a dedicated EKS cluster. The test
-#          wrapper, skip list and Gateway API version come from the dispatched
-#          commit. See test/conformance/README.md.
+# Purpose: Run the Gateway API conformance suite against a published release
+#          of the controller (the `version` input, else the newest vX.Y.Z git
+#          tag, installed from its published chart and image) on a dedicated
+#          EKS cluster. The test wrapper, skip list and Gateway API version come
+#          from the dispatched commit. See test/conformance/README.md.
 #
 # Triggers:
 #   - workflow_dispatch (the environment only allows main)
+#   - workflow_call (from release-publish.yaml)
 #
 # Permissions:
 #   - workflow: permissions: {} (start from zero)
@@ -19,6 +20,9 @@ name: Run Gateway API conformance tests
 #   - CLUSTER_NAME
 #   - INTEGRATION_TEST_IAM_ROLE
 #
+# Optional secrets (environment "conformance-test"), for testing on a fork:
+#   - CHART_REGISTRY, IMAGE_REPOSITORY (default: the public ECR release repositories)
+#
 # The cluster must be dedicated to this workflow: its VPC must be associated
 # with the VPC Lattice service network "conformance-test", and the service
 # account aws-application-networking-system/gateway-api-controller must
@@ -27,15 +31,19 @@ name: Run Gateway API conformance tests
 
 on:
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      version:
+        description: Release tag to test, e.g. v2.5.0
+        type: string
+        required: false
+        default: ""
 
 permissions: {}
 
 concurrency:
   group: conformance-test
   cancel-in-progress: false
-
-env:
-  PUBLIC_REGISTRY: public.ecr.aws/aws-application-networking-k8s
 
 jobs:
   conformance:
@@ -50,6 +58,9 @@ jobs:
       AWS_DEFAULT_REGION: ${{ secrets.AWS_DEFAULT_REGION }}
       REGION: ${{ secrets.AWS_DEFAULT_REGION }}
       CLUSTER_NAME: ${{ secrets.CLUSTER_NAME }}
+      CHART_REGISTRY: ${{ secrets.CHART_REGISTRY || 'public.ecr.aws/aws-application-networking-k8s' }}
+      IMAGE_REPOSITORY: ${{ secrets.IMAGE_REPOSITORY || 'public.ecr.aws/aws-application-networking-k8s/aws-gateway-controller' }}
+      INPUT_VERSION: ${{ inputs.version }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -62,31 +73,41 @@ jobs:
           go-version-file: go.mod
           cache: false
 
-      - name: Select release and chart
-        run: |
-          set -euo pipefail
-          tag="$(git ls-remote --tags --refs "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
-            | sed 's#.*refs/tags/##' | { grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' || true; } | sort -V | tail -1)"
-          if [[ -z "$tag" ]]; then
-            echo "::error::No release tag found"
-            exit 1
-          fi
-          helm pull "oci://${PUBLIC_REGISTRY}/aws-gateway-controller-chart" \
-            --version "$tag" --untar --untardir "$RUNNER_TEMP/chart"
-          docker buildx imagetools inspect "${PUBLIC_REGISTRY}/aws-gateway-controller:${tag}" > /dev/null
-          {
-            echo "CONTROLLER_VERSION=${tag}"
-            echo "CHART_DIR=$(dirname "$(find "$RUNNER_TEMP/chart" -name Chart.yaml | head -1)")"
-            echo "HELM_ARGS=--skip-crds --set=image.tag=${tag}"
-            echo "GATEWAY_API_VERSION=$(awk '$1=="sigs.k8s.io/gateway-api"{print $2}' go.mod)"
-          } >> "$GITHUB_ENV"
-
       - name: Setup AWS credentials
         uses: aws-actions/configure-aws-credentials@v6
         with:
           role-to-assume: ${{ secrets.INTEGRATION_TEST_IAM_ROLE }}
           role-duration-seconds: 14400
           aws-region: ${{ secrets.AWS_DEFAULT_REGION }}
+
+      - name: Log in to a private registry
+        if: ${{ !startsWith(env.CHART_REGISTRY, 'public.ecr.aws/') }}
+        run: |
+          set -euo pipefail
+          host="${CHART_REGISTRY%%/*}"
+          region="$(cut -d. -f4 <<<"$host")"
+          aws ecr get-login-password --region "$region" | helm registry login -u AWS --password-stdin "$host"
+          aws ecr get-login-password --region "$region" | docker login -u AWS --password-stdin "$host"
+
+      - name: Select release and chart
+        run: |
+          set -euo pipefail
+          tag="${INPUT_VERSION:-}"
+          [[ -n "$tag" ]] || tag="$(git ls-remote --tags --refs "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
+            | sed 's#.*refs/tags/##' | { grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' || true; } | sort -V | tail -1)"
+          if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::No valid release tag: '${tag}'"
+            exit 1
+          fi
+          helm pull "oci://${CHART_REGISTRY}/aws-gateway-controller-chart" \
+            --version "$tag" --untar --untardir "$RUNNER_TEMP/chart"
+          docker buildx imagetools inspect "${IMAGE_REPOSITORY}:${tag}" > /dev/null
+          {
+            echo "CONTROLLER_VERSION=${tag}"
+            echo "CHART_DIR=$(dirname "$(find "$RUNNER_TEMP/chart" -name Chart.yaml | head -1)")"
+            echo "HELM_ARGS=--skip-crds --set=image.repository=${IMAGE_REPOSITORY} --set=image.tag=${tag}"
+            echo "GATEWAY_API_VERSION=$(awk '$1=="sigs.k8s.io/gateway-api"{print $2}' go.mod)"
+          } >> "$GITHUB_ENV"
 
       - name: Setup cluster credentials
         run: aws eks update-kubeconfig --name "$CLUSTER_NAME" --region "$REGION"

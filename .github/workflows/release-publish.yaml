@@ -1,0 +1,319 @@
+name: Publish release
+
+# ================================================================
+# Purpose: Build and publish the controller image (linux/amd64 + linux/arm64)
+#          and Helm chart for an existing release tag, run the conformance
+#          suite against them, then create a draft GitHub Release, publish the
+#          versioned docs and mark the release PR ready for review.
+#          See docs/contributing/release.md.
+#
+# Triggers:
+#   - workflow_dispatch (the "release" environment only allows main)
+#
+# Permissions:
+#   - workflow: permissions: {} (start from zero)
+#   - preflight: contents:read, actions:read
+#   - publish: id-token:write (AWS OIDC), contents:read
+#   - finish: contents:write (draft release), pull-requests:write, actions:write (docs dispatch)
+#
+# Required secrets (environment "release"):
+#   - RELEASE_PUBLISH_ROLE
+#
+# Optional secrets (environment "release"), for testing on a fork:
+#   - CHART_REGISTRY, IMAGE_REPOSITORY (default: the public ECR release repositories)
+# ================================================================
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Release tag to publish, e.g. v2.5.0
+        type: string
+        required: true
+
+permissions: {}
+
+concurrency:
+  group: release-publish
+  cancel-in-progress: false
+
+env:
+  RELEASE_VERSION: ${{ inputs.version }}
+  UPSTREAM_REPOSITORY: aws/aws-application-networking-k8s
+
+jobs:
+  preflight:
+    if: github.repository == 'aws/aws-application-networking-k8s'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      sha: ${{ steps.check.outputs.sha }}
+    steps:
+      - name: Validate version
+        run: |
+          if [[ ! "$RELEASE_VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::version must look like v1.2.3"
+            exit 1
+          fi
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ inputs.version }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check the tag
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sha="$(git rev-parse "refs/tags/${RELEASE_VERSION}^{commit}")"
+          base="$(git rev-parse "${sha}^")"
+          if ! git merge-base --is-ancestor "$sha" "origin/release-${RELEASE_VERSION}"; then
+            echo "::error::Tag ${RELEASE_VERSION} is not on branch release-${RELEASE_VERSION}"
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "$base" origin/main; then
+            echo "::error::The parent of the tagged commit is not on main"
+            exit 1
+          fi
+          unexpected="$(git diff --name-only "$base" "$sha" | grep -vxE \
+            'README\.md|config/manager/kustomization\.yaml|helm/Chart\.yaml|helm/values\.yaml|docs/guides/(deploy|getstarted)\.md|scripts/setup\.sh|files/controller-installation/deploy-v[0-9.]+\.yaml' || true)"
+          if [[ -n "$unexpected" ]]; then
+            echo "::error::The tagged commit changes files other than the version bump: $(tr '\n' ' ' <<<"$unexpected")"
+            exit 1
+          fi
+          old="$(git show "${base}:helm/Chart.yaml" | yq .version)"
+          # Every changed line outside the deploy files must only swap the old version for the new one.
+          bump_files=(README.md config/manager/kustomization.yaml helm/Chart.yaml helm/values.yaml docs/guides/deploy.md docs/guides/getstarted.md scripts/setup.sh)
+          removed="$(git diff -U0 "$base" "$sha" -- "${bump_files[@]}" | grep -E '^-' | grep -vE '^--- ' | cut -c2- || true)"
+          added="$(git diff -U0 "$base" "$sha" -- "${bump_files[@]}" | grep -E '^\+' | grep -vE '^\+\+\+ ' | cut -c2- \
+            | OLD="${old#v}" NEW="${RELEASE_VERSION#v}" perl -pe 's/\Q$ENV{NEW}\E/$ENV{OLD}/g' || true)"
+          if [[ "$removed" != "$added" ]]; then
+            echo "::error::The tagged commit changes more than the version (${old} to ${RELEASE_VERSION}) in the bump files"
+            exit 1
+          fi
+          deploy_changes="$(git diff --no-renames --name-status "$base" "$sha" -- files/controller-installation | grep -vE '^D' \
+            | grep -vxF "A	files/controller-installation/deploy-${RELEASE_VERSION}.yaml" || true)"
+          if [[ -n "$deploy_changes" ]]; then
+            echo "::error::Unexpected deploy file changes: $(tr '\n' ' ' <<<"$deploy_changes")"
+            exit 1
+          fi
+          for f in .version .appVersion; do
+            if [[ "$(yq "$f" helm/Chart.yaml)" != "$RELEASE_VERSION" ]]; then
+              echo "::error::helm/Chart.yaml $f is not ${RELEASE_VERSION}"
+              exit 1
+            fi
+          done
+          if [[ "$(yq .image.tag helm/values.yaml)" != "$RELEASE_VERSION" ]]; then
+            echo "::error::helm/values.yaml image.tag is not ${RELEASE_VERSION}"
+            exit 1
+          fi
+          e2e="$(gh api "repos/${UPSTREAM_REPOSITORY}/actions/workflows/validate-merge-queue-e2e-test.yaml/runs?head_sha=${base}&event=merge_group&status=success" \
+            --jq .total_count)"
+          if [[ "$e2e" == "0" ]]; then
+            echo "::error::No successful merge queue e2e run for ${base} in ${UPSTREAM_REPOSITORY}"
+            exit 1
+          fi
+          echo "sha=${sha}" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Release ${RELEASE_VERSION}"
+            echo "- Tagged commit: \`${sha}\`"
+            echo "- Based on main commit \`${base}\` (merge queue e2e passed)"
+            echo
+            echo '```diff'
+            git diff "$base" "$sha" -- . ':!files/controller-installation'
+            echo '```'
+            git diff --stat "$base" "$sha" -- files/controller-installation | sed 's/^/    /'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  publish:
+    needs: preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    environment: release
+    permissions:
+      id-token: write
+      contents: read
+    env:
+      CHART_REGISTRY: ${{ secrets.CHART_REGISTRY || 'public.ecr.aws/aws-application-networking-k8s' }}
+      IMAGE_REPOSITORY: ${{ secrets.IMAGE_REPOSITORY || 'public.ecr.aws/aws-application-networking-k8s/aws-gateway-controller' }}
+      CHART_NAME: aws-gateway-controller-chart
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ inputs.version }}
+          persist-credentials: false
+
+      - name: Check the tag did not move
+        env:
+          EXPECTED_SHA: ${{ needs.preflight.outputs.sha }}
+        run: |
+          if [[ "$(git rev-parse HEAD)" != "$EXPECTED_SHA" ]]; then
+            echo "::error::Tag ${RELEASE_VERSION} moved after preflight"
+            exit 1
+          fi
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          version: v0.39.1
+
+      - name: Select registry region
+        run: |
+          host="${CHART_REGISTRY%%/*}"
+          if [[ "$host" == public.ecr.aws ]]; then
+            echo "ECR_REGION=us-east-1" >> "$GITHUB_ENV"
+          else
+            echo "ECR_REGION=$(cut -d. -f4 <<<"$host")" >> "$GITHUB_ENV"
+          fi
+          echo "REGISTRY_HOST=${host}" >> "$GITHUB_ENV"
+
+      - name: Setup AWS credentials
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ secrets.RELEASE_PUBLISH_ROLE }}
+          aws-region: ${{ env.ECR_REGION }}
+          mask-aws-account-id: true
+
+      - name: Log in to the registry
+        run: |
+          set -euo pipefail
+          if [[ "$REGISTRY_HOST" == public.ecr.aws ]]; then
+            password="$(aws ecr-public get-login-password)"
+          else
+            password="$(aws ecr get-login-password)"
+          fi
+          docker login -u AWS --password-stdin "$REGISTRY_HOST" <<<"$password"
+          helm registry login -u AWS --password-stdin "$REGISTRY_HOST" <<<"$password"
+
+      # A published tag is never pushed again; only a missing one is (e.g. after a partial run).
+      - name: Check existing artifacts
+        run: |
+          set -euo pipefail
+          check() {
+            local name="$1" repo="${2#*/}" cmd=ecr out
+            if [[ "$REGISTRY_HOST" == public.ecr.aws ]]; then
+              cmd=ecr-public
+              repo="${repo#*/}"
+            fi
+            if out="$(aws "$cmd" describe-images --repository-name "$repo" --image-ids imageTag="$RELEASE_VERSION" \
+                --query 'imageDetails[0].imageDigest' --output text 2>&1)"; then
+              echo "${name}=true" >> "$GITHUB_ENV"
+            elif grep -q ImageNotFoundException <<<"$out"; then
+              echo "${name}=false" >> "$GITHUB_ENV"
+            else
+              echo "::error::Could not check ${2}:${RELEASE_VERSION}: ${out}"
+              exit 1
+            fi
+          }
+          check IMAGE_EXISTS "$IMAGE_REPOSITORY"
+          check CHART_EXISTS "${CHART_REGISTRY}/${CHART_NAME}"
+
+      - name: Build and push image
+        run: |
+          set -euo pipefail
+          if [[ "$IMAGE_EXISTS" == true ]]; then
+            echo "::notice::Image ${RELEASE_VERSION} already exists, not rebuilding it"
+            exit 0
+          fi
+          docker buildx build --platform linux/amd64,linux/arm64 --provenance=mode=min \
+            --build-arg VERSION="$RELEASE_VERSION" -t "${IMAGE_REPOSITORY}:${RELEASE_VERSION}" --push .
+
+      - name: Package and push chart
+        run: |
+          set -euo pipefail
+          if [[ "$CHART_EXISTS" == true ]]; then
+            echo "::notice::Chart ${RELEASE_VERSION} already exists, not pushing it"
+            exit 0
+          fi
+          helm package helm/
+          helm push "${CHART_NAME}-${RELEASE_VERSION}.tgz" "oci://${CHART_REGISTRY}"
+
+      - name: Verify published artifacts
+        run: |
+          set -euo pipefail
+          if [[ "$REGISTRY_HOST" == public.ecr.aws ]]; then
+            docker logout "$REGISTRY_HOST"
+            helm registry logout "$REGISTRY_HOST"
+          fi
+          platforms="$(docker buildx imagetools inspect "${IMAGE_REPOSITORY}:${RELEASE_VERSION}" --format '{{json .Manifest}}' \
+            | jq -r '[.manifests[].platform | select(.os != "unknown") | .os + "/" + .architecture] | sort | join(",")')"
+          if [[ "$platforms" != "linux/amd64,linux/arm64" ]]; then
+            echo "::error::Image platforms are '${platforms}', expected linux/amd64,linux/arm64"
+            exit 1
+          fi
+          helm pull "oci://${CHART_REGISTRY}/${CHART_NAME}" --version "$RELEASE_VERSION" --untar --untardir "$RUNNER_TEMP/chart"
+          if [[ "$(yq .image.tag "$RUNNER_TEMP/chart/${CHART_NAME}/values.yaml")" != "$RELEASE_VERSION" ]]; then
+            echo "::error::Published chart does not default to image tag ${RELEASE_VERSION}"
+            exit 1
+          fi
+          {
+            echo "### Published ${RELEASE_VERSION}"
+            echo "- Image: \`$(docker buildx imagetools inspect "${IMAGE_REPOSITORY}:${RELEASE_VERSION}" --format '{{json .Manifest}}' | jq -r .digest)\` (${platforms})"
+            echo "- Chart: \`${CHART_NAME}:${RELEASE_VERSION}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  conformance:
+    needs: publish
+    uses: ./.github/workflows/conformance-test.yaml
+    with:
+      version: ${{ inputs.version }}
+    permissions:
+      id-token: write
+      contents: read
+
+  finish:
+    needs: [preflight, publish, conformance]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Check the tag and branch did not move
+        env:
+          EXPECTED_SHA: ${{ needs.preflight.outputs.sha }}
+        run: |
+          set -euo pipefail
+          refs="$(git ls-remote "${GITHUB_SERVER_URL}/${GH_REPO}" "refs/tags/${RELEASE_VERSION}^{}" "refs/heads/release-${RELEASE_VERSION}")"
+          for ref in "refs/tags/${RELEASE_VERSION}^{}" "refs/heads/release-${RELEASE_VERSION}"; do
+            if [[ "$(awk -v r="$ref" '$2 == r {print $1}' <<<"$refs")" != "$EXPECTED_SHA" ]]; then
+              echo "::error::${ref} no longer points at ${EXPECTED_SHA}"
+              exit 1
+            fi
+          done
+
+      - name: Create draft GitHub Release
+        run: |
+          if gh release view "$RELEASE_VERSION" > /dev/null 2>&1; then
+            echo "::notice::Release ${RELEASE_VERSION} already exists"
+          else
+            gh release create "$RELEASE_VERSION" --draft --generate-notes --verify-tag --title "$RELEASE_VERSION"
+          fi
+
+
+      - name: Mark release PR ready for review
+        run: |
+          pr="$(gh pr list --head "release-${RELEASE_VERSION}" --state open --json number,isDraft --jq '.[0]')"
+          if [[ -z "$pr" ]]; then
+            echo "::notice::No open PR for release-${RELEASE_VERSION}"
+          elif [[ "$(jq -r .isDraft <<<"$pr")" == true ]]; then
+            gh pr ready "$(jq -r .number <<<"$pr")"
+          fi
+
+      - name: Publish versioned docs
+        run: |
+          if ! gh workflow run publish-doc.yaml --ref "release-${RELEASE_VERSION}"; then
+            echo "::warning::Could not start publish-doc.yaml on release-${RELEASE_VERSION}; run it by hand"
+          fi

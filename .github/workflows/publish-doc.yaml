@@ -6,6 +6,7 @@ name: publish-doc
 # Triggers:
 #   - push to main (deploy dev + update latest alias)
 #   - push to release-v*.*.* (deploy versioned docs)
+#   - workflow_dispatch on release-v*.*.* (from release-publish.yaml)
 #
 # Permissions:
 #   - workflow: permissions: {} (start from zero)
@@ -20,6 +21,7 @@ on:
     branches:
       - main
       - 'release-v*.*.*'
+  workflow_dispatch:
 
 permissions: {}
 jobs:
