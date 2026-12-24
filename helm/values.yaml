@@ -102,6 +102,7 @@ enableServiceNetworkOverride: false
 latticeEndpoint:
 webhookEnabled: true
 disableTaggingServiceApi: false
+disableControllerIdUserAgent: false
 routeMaxConcurrentReconciles:
 reconcileDefaultResyncSeconds:
 enableMakeBeforeBreakTargets: false

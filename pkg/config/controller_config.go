@@ -28,6 +28,7 @@ const (
 	CLUSTER_NAME                     = "CLUSTER_NAME"
 	DEFAULT_SERVICE_NETWORK          = "DEFAULT_SERVICE_NETWORK"
 	DISABLE_TAGGING_SERVICE_API      = "DISABLE_TAGGING_SERVICE_API"
+	DISABLE_CONTROLLER_ID_USER_AGENT = "DISABLE_CONTROLLER_ID_USER_AGENT"
 	ENABLE_SERVICE_NETWORK_OVERRIDE  = "ENABLE_SERVICE_NETWORK_OVERRIDE"
 	AWS_ACCOUNT_ID                   = "AWS_ACCOUNT_ID"
 	DEV_MODE                         = "DEV_MODE"
@@ -51,6 +52,7 @@ var DevMode = ""
 var WebhookEnabled = ""
 
 var DisableTaggingServiceAPI = false
+var DisableControllerIDUserAgent = false
 var ServiceNetworkOverrideMode = false
 var RouteMaxConcurrentReconciles = 1
 var ReconcileDefaultResyncInterval time.Duration // 0 = disabled (current behavior)
@@ -107,6 +109,10 @@ func configInit(cfg aws.Config, metadata EC2Metadata) error {
 
 	if strings.ToLower(disableTaggingAPI) == "true" {
 		DisableTaggingServiceAPI = true
+	}
+
+	if strings.ToLower(os.Getenv(DISABLE_CONTROLLER_ID_USER_AGENT)) == "true" {
+		DisableControllerIDUserAgent = true
 	}
 
 	ClusterName, err = getClusterName(cfg)

@@ -23,7 +23,8 @@ const (
 	TagBase      = "application-networking.k8s.aws/"
 	TagManagedBy = TagBase + "ManagedBy"
 
-	userAgent = "amazon-vpc-lattice-gateway-api-controller"
+	userAgent             = "amazon-vpc-lattice-gateway-api-controller"
+	userAgentControllerID = "controller-id"
 )
 
 var Version = "unknown"
@@ -36,6 +37,7 @@ type CloudConfig struct {
 	Region                    string
 	ClusterName               string
 	TaggingServiceAPIDisabled bool
+	ControllerID              string
 }
 
 type Cloud interface {
@@ -84,6 +86,9 @@ func NewCloud(log gwlog.Logger, cfg CloudConfig, metricsRegisterer prometheus.Re
 
 	// Add user agent to all API calls
 	awsCfg.APIOptions = append(awsCfg.APIOptions, awsmiddleware.AddUserAgentKeyValue(userAgent, Version))
+	if cfg.ControllerID != "" {
+		awsCfg.APIOptions = append(awsCfg.APIOptions, awsmiddleware.AddUserAgentKeyValue(userAgentControllerID, cfg.ControllerID))
+	}
 
 	// Add logging middleware
 	awsCfg.APIOptions = append(awsCfg.APIOptions, func(stack *middleware.Stack) error {
