@@ -1,0 +1,133 @@
+name: Prepare release
+
+# ================================================================
+# Purpose: Bump the version on top of a main commit whose merge queue e2e run
+#          passed, then push branch release-vX.Y.Z and tag vX.Y.Z. A maintainer
+#          then opens the release PR as a draft and runs release-publish.yaml.
+#          See docs/contributing/release.md.
+#
+# Triggers:
+#   - workflow_dispatch on main
+#
+# Permissions:
+#   - workflow: permissions: {} (start from zero)
+#   - job: contents:write (push branch and tag), actions:read (e2e check)
+# ================================================================
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version to release, e.g. v2.5.0
+        type: string
+        required: true
+      commit:
+        description: Full SHA of the main commit to release (default is the head of main)
+        type: string
+        required: false
+        default: ""
+
+permissions: {}
+
+concurrency:
+  group: release-prepare
+  cancel-in-progress: false
+
+env:
+  RELEASE_VERSION: ${{ inputs.version }}
+  RELEASE_COMMIT: ${{ inputs.commit }}
+  UPSTREAM_REPOSITORY: aws/aws-application-networking-k8s
+  KUSTOMIZE_VERSION: v5.6.0
+  KUSTOMIZE_SHA256: 54e4031ddc4e7fc59e408da29e7c646e8e57b8088c51b84b3df0864f47b5148f
+
+jobs:
+  prepare:
+    if: github.repository == 'aws/aws-application-networking-k8s' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Validate inputs
+        run: |
+          if [[ ! "$RELEASE_VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::version must look like v1.2.3"
+            exit 1
+          fi
+          if [[ -n "$RELEASE_COMMIT" && ! "$RELEASE_COMMIT" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::commit must be a full 40-character SHA"
+            exit 1
+          fi
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Check the commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          commit="${RELEASE_COMMIT:-$(git rev-parse origin/main)}"
+          if ! git merge-base --is-ancestor "$commit" origin/main; then
+            echo "::error::${commit} is not on main"
+            exit 1
+          fi
+          e2e="$(gh api "repos/${UPSTREAM_REPOSITORY}/actions/workflows/validate-merge-queue-e2e-test.yaml/runs?head_sha=${commit}&event=merge_group&status=success" \
+            --jq .total_count)"
+          if [[ "$e2e" == "0" ]]; then
+            echo "::error::No successful merge queue e2e run for ${commit} in ${UPSTREAM_REPOSITORY}"
+            exit 1
+          fi
+          if [[ -n "$(git ls-remote origin "refs/tags/${RELEASE_VERSION}" "refs/heads/release-${RELEASE_VERSION}")" ]]; then
+            echo "::error::Tag ${RELEASE_VERSION} or branch release-${RELEASE_VERSION} already exists"
+            exit 1
+          fi
+          echo "COMMIT=${commit}" >> "$GITHUB_ENV"
+
+      - name: Install kustomize
+        run: |
+          set -euo pipefail
+          curl -sSfL -o "$RUNNER_TEMP/kustomize.tgz" \
+            "https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2F${KUSTOMIZE_VERSION}/kustomize_${KUSTOMIZE_VERSION}_linux_amd64.tar.gz"
+          echo "${KUSTOMIZE_SHA256}  $RUNNER_TEMP/kustomize.tgz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/bin"
+          tar -xzf "$RUNNER_TEMP/kustomize.tgz" -C "$RUNNER_TEMP/bin"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      # The bump script comes from the dispatched commit, so older commits can be released too.
+      - name: Bump version
+        run: |
+          set -euo pipefail
+          git worktree add -b "release-${RELEASE_VERSION}" "$RUNNER_TEMP/release" "$COMMIT"
+          scripts/release-bump.sh "$RUNNER_TEMP/release"
+          cd "$RUNNER_TEMP/release"
+          git add -A
+          unexpected="$(git diff --cached --name-only | grep -vxE \
+            'README\.md|config/manager/kustomization\.yaml|helm/Chart\.yaml|helm/values\.yaml|docs/guides/(deploy|getstarted)\.md|scripts/setup\.sh|files/controller-installation/deploy-v[0-9.]+\.yaml' || true)"
+          if [[ -n "$unexpected" ]]; then
+            echo "::error::The bump changed unexpected files: $(tr '\n' ' ' <<<"$unexpected")"
+            exit 1
+          fi
+
+      - name: Commit, tag and push
+        working-directory: ${{ runner.temp }}/release
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -q -m "Release artifacts for release ${RELEASE_VERSION}"
+          git tag -a "$RELEASE_VERSION" -m "Release artifacts for release ${RELEASE_VERSION}"
+          git push --atomic origin "release-${RELEASE_VERSION}" "refs/tags/${RELEASE_VERSION}"
+          {
+            echo "### Prepared ${RELEASE_VERSION}"
+            echo "- Release commit \`$(git rev-parse HEAD)\` on main commit \`${COMMIT}\`"
+            echo
+            git show --stat --format= HEAD | sed 's/^/    /'
+            echo
+            echo "Next steps:"
+            echo "1. [Open the release PR as a draft](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/compare/main...release-${RELEASE_VERSION}?expand=1&title=Release+artifacts+for+${RELEASE_VERSION})"
+            echo "2. Run the \"Publish release\" workflow with version ${RELEASE_VERSION}. It marks the PR ready for review when it succeeds."
+          } >> "$GITHUB_STEP_SUMMARY"

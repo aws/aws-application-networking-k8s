@@ -60,32 +60,7 @@ if git ls-remote --heads origin | grep -q "refs/heads/release-$RELEASE_VERSION$"
     exit 1
 fi
 
-# Substitute the version number in files
-sed_inplace "tag/$OLD_VERSION" "tag/$RELEASE_VERSION" "$WORKSPACE_DIR"/README.md
-sed_inplace "newTag: $OLD_VERSION" "newTag: $RELEASE_VERSION" "$WORKSPACE_DIR"/config/manager/kustomization.yaml
-sed_inplace "version: $OLD_VERSION" "version: $RELEASE_VERSION" "$WORKSPACE_DIR"/helm/Chart.yaml
-sed_inplace "appVersion: $OLD_VERSION" "appVersion: $RELEASE_VERSION" "$WORKSPACE_DIR"/helm/Chart.yaml
-sed_inplace "tag: $OLD_VERSION" "tag: $RELEASE_VERSION" "$WORKSPACE_DIR"/helm/values.yaml
-sed_inplace "deploy-$OLD_VERSION.yaml" "deploy-$RELEASE_VERSION.yaml" "$WORKSPACE_DIR"/docs/guides/deploy.md
-sed_inplace "--version=$OLD_VERSION" "--version=$RELEASE_VERSION" "$WORKSPACE_DIR"/docs/guides/deploy.md
-sed_inplace "--version=$OLD_VERSION" "--version=$RELEASE_VERSION" "$WORKSPACE_DIR"/docs/guides/getstarted.md
-sed_inplace "deploy-$OLD_VERSION.yaml" "deploy-$RELEASE_VERSION.yaml" "$WORKSPACE_DIR"/docs/guides/getstarted.md
-sed_inplace "mike deploy $OLD_VERSION" "mike deploy $RELEASE_VERSION" "$WORKSPACE_DIR"/.github/workflows/publish-doc.yaml
-sed_inplace "CURRENT_CONTROLLER_VERSION=\"${OLD_VERSION#v}\"" "CURRENT_CONTROLLER_VERSION=\"${RELEASE_VERSION#v}\"" "$WORKSPACE_DIR"/scripts/setup.sh
-
-
-# Build the deploy.yaml
-make build-deploy
-cp "deploy.yaml" "files/controller-installation/deploy-$RELEASE_VERSION.yaml"
-
-#only keep 4 recent versions deploy.yaml, removing the oldest one
-VERSION_TO_REMOVE=$(git tag --sort=v:refname | grep -v 'rc' | tail -n 5 | head -n 1)
-if [ -f "$WORKSPACE_DIR/files/controller-installation/deploy-$VERSION_TO_REMOVE.yaml" ]; then
-  echo "Removing old deploy file: deploy-$VERSION_TO_REMOVE.yaml"
-  git rm -f "$WORKSPACE_DIR/files/controller-installation/deploy-$VERSION_TO_REMOVE.yaml"
-else
-  echo "Old deploy file not found: deploy-$VERSION_TO_REMOVE.yaml. Skipping removal."
-fi
+RELEASE_VERSION="$RELEASE_VERSION" "$SCRIPTS_DIR"/release-bump.sh "$WORKSPACE_DIR" || exit 1
 
 # Create a new release branch, tag and push the changes
 git checkout -b release-$RELEASE_VERSION
