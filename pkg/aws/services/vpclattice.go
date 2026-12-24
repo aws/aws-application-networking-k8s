@@ -171,16 +171,11 @@ type defaultLattice struct {
 	cache      *expirable.LRU[string, any]
 }
 
-func NewDefaultLattice(cfg aws.Config, acc string, region string) *defaultLattice {
-	latticeEndpoint := "https://vpc-lattice." + region + ".amazonaws.com"
-	endpoint := os.Getenv("LATTICE_ENDPOINT")
-
-	if endpoint == "" {
-		endpoint = latticeEndpoint
-	}
-
+func NewDefaultLattice(cfg aws.Config, acc string) *defaultLattice {
 	client := vpclattice.NewFromConfig(cfg, func(o *vpclattice.Options) {
-		o.BaseEndpoint = &endpoint
+		if endpoint := os.Getenv("LATTICE_ENDPOINT"); endpoint != "" {
+			o.BaseEndpoint = &endpoint
+		}
 		o.RetryMaxAttempts = 20
 	})
 

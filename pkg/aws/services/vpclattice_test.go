@@ -1,9 +1,14 @@
 package services
 
 import (
+	"context"
+	"io"
+	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/vpclattice"
 	"github.com/aws/aws-sdk-go-v2/service/vpclattice/types"
 	"github.com/pkg/errors"
 	"github.com/stretchr/testify/assert"
@@ -155,6 +160,41 @@ func TestIsLocalResource(t *testing.T) {
 			} else {
 				assert.Equal(t, tt.outIsLocal, isLocal)
 			}
+		})
+	}
+}
+
+type recordingHTTPClient struct {
+	url string
+}
+
+func (c *recordingHTTPClient) Do(req *http.Request) (*http.Response, error) {
+	c.url = req.URL.Scheme + "://" + req.URL.Host
+	return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("{}"))}, nil
+}
+
+func TestNewDefaultLatticeEndpoint(t *testing.T) {
+	tests := []struct {
+		name     string
+		region   string
+		override string
+		want     string
+	}{
+		{name: "commercial", region: "us-west-2", want: "https://vpc-lattice.us-west-2.amazonaws.com"},
+		{name: "aws-cn beijing", region: "cn-north-1", want: "https://vpc-lattice.cn-north-1.amazonaws.com.cn"},
+		{name: "override wins", region: "cn-north-1", override: "https://localhost:8443", want: "https://localhost:8443"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("LATTICE_ENDPOINT", tt.override)
+			recorder := &recordingHTTPClient{}
+			cfg := aws.Config{Region: tt.region, Credentials: aws.AnonymousCredentials{}, HTTPClient: recorder}
+
+			lattice := NewDefaultLattice(cfg, "")
+			_, err := lattice.client.ListServiceNetworks(context.TODO(), &vpclattice.ListServiceNetworksInput{})
+
+			assert.NoError(t, err)
+			assert.Equal(t, tt.want, recorder.url)
 		})
 	}
 }
