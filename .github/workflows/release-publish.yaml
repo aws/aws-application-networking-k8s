@@ -72,6 +72,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          if [[ "$(git cat-file -t "refs/tags/${RELEASE_VERSION}")" != tag ]]; then
+            echo "::error::${RELEASE_VERSION} must be an annotated tag"
+            exit 1
+          fi
           sha="$(git rev-parse "refs/tags/${RELEASE_VERSION}^{commit}")"
           base="$(git rev-parse "${sha}^")"
           if ! git merge-base --is-ancestor "$sha" "origin/release-${RELEASE_VERSION}"; then
@@ -82,22 +86,21 @@ jobs:
             echo "::error::The parent of the tagged commit is not on main"
             exit 1
           fi
-          unexpected="$(git diff --name-only "$base" "$sha" | grep -vxE \
+          unexpected="$(git diff --no-renames --name-only "$base" "$sha" | grep -vxE \
             'README\.md|config/manager/kustomization\.yaml|helm/Chart\.yaml|helm/values\.yaml|docs/guides/(deploy|getstarted)\.md|scripts/setup\.sh|files/controller-installation/deploy-v[0-9.]+\.yaml' || true)"
           if [[ -n "$unexpected" ]]; then
             echo "::error::The tagged commit changes files other than the version bump: $(tr '\n' ' ' <<<"$unexpected")"
             exit 1
           fi
           old="$(git show "${base}:helm/Chart.yaml" | yq .version)"
-          # Every changed line outside the deploy files must only swap the old version for the new one.
-          bump_files=(README.md config/manager/kustomization.yaml helm/Chart.yaml helm/values.yaml docs/guides/deploy.md docs/guides/getstarted.md scripts/setup.sh)
-          removed="$(git diff -U0 "$base" "$sha" -- "${bump_files[@]}" | grep -E '^-' | grep -vE '^--- ' | cut -c2- || true)"
-          added="$(git diff -U0 "$base" "$sha" -- "${bump_files[@]}" | grep -E '^\+' | grep -vE '^\+\+\+ ' | cut -c2- \
-            | OLD="${old#v}" NEW="${RELEASE_VERSION#v}" perl -pe 's/\Q$ENV{NEW}\E/$ENV{OLD}/g' || true)"
-          if [[ "$removed" != "$added" ]]; then
-            echo "::error::The tagged commit changes more than the version (${old} to ${RELEASE_VERSION}) in the bump files"
-            exit 1
-          fi
+          for f in README.md config/manager/kustomization.yaml helm/Chart.yaml helm/values.yaml \
+            docs/guides/deploy.md docs/guides/getstarted.md scripts/setup.sh; do
+            if ! cmp -s <(git show "${base}:${f}" | OLD="${old#v}" NEW="${RELEASE_VERSION#v}" perl -pe 's/\Q$ENV{OLD}\E/$ENV{NEW}/g') \
+                <(git show "${sha}:${f}"); then
+              echo "::error::${f} changes more than the version (${old} to ${RELEASE_VERSION})"
+              exit 1
+            fi
+          done
           deploy_changes="$(git diff --no-renames --name-status "$base" "$sha" -- files/controller-installation | grep -vE '^D' \
             | grep -vxF "A	files/controller-installation/deploy-${RELEASE_VERSION}.yaml" || true)"
           if [[ -n "$deploy_changes" ]]; then
@@ -126,10 +129,7 @@ jobs:
             echo "- Tagged commit: \`${sha}\`"
             echo "- Based on main commit \`${base}\` (merge queue e2e passed)"
             echo
-            echo '```diff'
-            git diff "$base" "$sha" -- . ':!files/controller-installation'
-            echo '```'
-            git diff --stat "$base" "$sha" -- files/controller-installation | sed 's/^/    /'
+            echo "- [Changes](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/compare/${base}...${sha}) (only the version and the deploy files)"
           } >> "$GITHUB_STEP_SUMMARY"
 
   publish:
@@ -144,6 +144,7 @@ jobs:
       CHART_REGISTRY: ${{ secrets.CHART_REGISTRY || 'public.ecr.aws/aws-application-networking-k8s' }}
       IMAGE_REPOSITORY: ${{ secrets.IMAGE_REPOSITORY || 'public.ecr.aws/aws-application-networking-k8s/aws-gateway-controller' }}
       CHART_NAME: aws-gateway-controller-chart
+      EXPECTED_SHA: ${{ needs.preflight.outputs.sha }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -152,8 +153,6 @@ jobs:
           persist-credentials: false
 
       - name: Check the tag did not move
-        env:
-          EXPECTED_SHA: ${{ needs.preflight.outputs.sha }}
         run: |
           if [[ "$(git rev-parse HEAD)" != "$EXPECTED_SHA" ]]; then
             echo "::error::Tag ${RELEASE_VERSION} moved after preflight"
@@ -172,6 +171,10 @@ jobs:
             echo "ECR_REGION=us-east-1" >> "$GITHUB_ENV"
           else
             echo "ECR_REGION=$(cut -d. -f4 <<<"$host")" >> "$GITHUB_ENV"
+          fi
+          if [[ "${IMAGE_REPOSITORY%%/*}" != "$host" ]]; then
+            echo "::error::IMAGE_REPOSITORY and CHART_REGISTRY must be in the same registry"
+            exit 1
           fi
           echo "REGISTRY_HOST=${host}" >> "$GITHUB_ENV"
 
@@ -224,6 +227,7 @@ jobs:
             exit 0
           fi
           docker buildx build --platform linux/amd64,linux/arm64 --provenance=mode=min \
+            --label "org.opencontainers.image.revision=${EXPECTED_SHA}" \
             --build-arg VERSION="$RELEASE_VERSION" -t "${IMAGE_REPOSITORY}:${RELEASE_VERSION}" --push .
 
       - name: Package and push chart
@@ -249,9 +253,17 @@ jobs:
             echo "::error::Image platforms are '${platforms}', expected linux/amd64,linux/arm64"
             exit 1
           fi
+          revision="$(docker buildx imagetools inspect "${IMAGE_REPOSITORY}:${RELEASE_VERSION}" --format '{{json .Image}}' \
+            | jq -r '[.[].config.Labels["org.opencontainers.image.revision"]] | unique | join(",")')"
+          if [[ "$revision" != "$EXPECTED_SHA" ]]; then
+            echo "::error::Published image was built from '${revision}', not ${EXPECTED_SHA}"
+            exit 1
+          fi
           helm pull "oci://${CHART_REGISTRY}/${CHART_NAME}" --version "$RELEASE_VERSION" --untar --untardir "$RUNNER_TEMP/chart"
-          if [[ "$(yq .image.tag "$RUNNER_TEMP/chart/${CHART_NAME}/values.yaml")" != "$RELEASE_VERSION" ]]; then
-            echo "::error::Published chart does not default to image tag ${RELEASE_VERSION}"
+          # helm package rewrites Chart.yaml, so its metadata is compared instead.
+          if ! diff -r -q -x Chart.yaml helm "$RUNNER_TEMP/chart/${CHART_NAME}" \
+              || ! cmp -s <(helm show chart helm) <(helm show chart "$RUNNER_TEMP/chart/${CHART_NAME}"); then
+            echo "::error::Published chart differs from helm/ at ${EXPECTED_SHA}"
             exit 1
           fi
           {
@@ -305,7 +317,8 @@ jobs:
 
       - name: Mark release PR ready for review
         run: |
-          pr="$(gh pr list --head "release-${RELEASE_VERSION}" --state open --json number,isDraft --jq '.[0]')"
+          pr="$(gh pr list --head "release-${RELEASE_VERSION}" --state open --json number,isDraft,isCrossRepository \
+            --jq '[.[] | select(.isCrossRepository | not)][0] // empty')"
           if [[ -z "$pr" ]]; then
             echo "::notice::No open PR for release-${RELEASE_VERSION}"
           elif [[ "$(jq -r .isDraft <<<"$pr")" == true ]]; then

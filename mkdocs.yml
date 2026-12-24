@@ -49,6 +49,7 @@ nav:
   - Contributing:
     - Developer Guide: contributing/developer.md
     - Developer Cheat Sheet: contributing/developer-cheat-sheet.md
+    - Releasing: contributing/release.md
   - FAQ: faq.md
 
 plugins:
