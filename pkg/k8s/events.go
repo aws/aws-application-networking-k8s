@@ -33,6 +33,7 @@ const (
 
 	// VpcAssociationPolicy events
 	VpcAssociationPolicyEventReasonPrivateDnsMismatch = "PrivateDnsMismatch"
+	VpcAssociationPolicyEventReasonSkippedCleanup     = "SkippedCleanup"
 
 	// ServiceImport events
 	ServiceImportEventReasonFailedAddFinalizer = "FailedAddFinalizer"

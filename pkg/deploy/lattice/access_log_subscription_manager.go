@@ -20,7 +20,7 @@ import (
 type AccessLogSubscriptionManager interface {
 	Create(ctx context.Context, accessLogSubscription *model.AccessLogSubscription) (*model.AccessLogSubscriptionStatus, error)
 	Update(ctx context.Context, accessLogSubscription *model.AccessLogSubscription) (*model.AccessLogSubscriptionStatus, error)
-	Delete(ctx context.Context, accessLogSubscriptionArn string) error
+	Delete(ctx context.Context, accessLogSubscription *model.AccessLogSubscription) error
 }
 
 type defaultAccessLogSubscriptionManager struct {
@@ -44,7 +44,7 @@ func (m *defaultAccessLogSubscriptionManager) Create(
 ) (*model.AccessLogSubscriptionStatus, error) {
 	vpcLatticeSess := m.cloud.Lattice()
 
-	sourceArn, err := m.getSourceArn(ctx, accessLogSubscription.Spec.SourceType, accessLogSubscription.Spec.SourceName)
+	sourceArn, err := m.getSourceArn(ctx, accessLogSubscription)
 	if err != nil {
 		return nil, err
 	}
@@ -103,7 +103,8 @@ func (m *defaultAccessLogSubscriptionManager) Create(
 					return nil, err
 				}
 				value, exists := listTagsOutput.Tags[model.AccessLogPolicyTagKey]
-				if exists && value == accessLogSubscription.Spec.ALPNamespacedName.String() {
+				managed := m.cloud.GetManagedByFromTags(listTagsOutput.Tags) == m.cloud.DefaultTags()[pkg_aws.TagManagedBy]
+				if exists && managed && value == accessLogSubscription.Spec.ALPNamespacedName.String() {
 					return &model.AccessLogSubscriptionStatus{
 						Arn: *als.Arn,
 					}, nil
@@ -126,6 +127,15 @@ func (m *defaultAccessLogSubscriptionManager) Update(
 ) (*model.AccessLogSubscriptionStatus, error) {
 	vpcLatticeSess := m.cloud.Lattice()
 
+	// The recorded ARN comes from a user-editable annotation; only reuse it if this policy created it.
+	owned, err := m.isOwnedByPolicy(ctx, accessLogSubscription)
+	if err != nil {
+		return nil, err
+	}
+	if !owned {
+		return m.Create(ctx, accessLogSubscription)
+	}
+
 	// If the source is modified, we need to replace the ALS
 	getALSInput := &vpclattice.GetAccessLogSubscriptionInput{
 		AccessLogSubscriptionIdentifier: aws.String(accessLogSubscription.Status.Arn),
@@ -143,8 +153,14 @@ func (m *defaultAccessLogSubscriptionManager) Update(
 			return nil, err
 		}
 	}
-	sourceArn, err := m.getSourceArn(ctx, accessLogSubscription.Spec.SourceType, accessLogSubscription.Spec.SourceName)
+	sourceArn, err := m.getSourceArn(ctx, accessLogSubscription)
 	if err != nil {
+		// The recorded subscription is ours but its source is a service in another namespace; remove it.
+		if IsServiceOwnerConflict(err) {
+			if delErr := m.Delete(ctx, accessLogSubscription); delErr != nil {
+				return nil, delErr
+			}
+		}
 		return nil, err
 	}
 	if *getALSOutput.ResourceArn != *sourceArn {
@@ -203,13 +219,21 @@ func (m *defaultAccessLogSubscriptionManager) Update(
 
 func (m *defaultAccessLogSubscriptionManager) Delete(
 	ctx context.Context,
-	accessLogSubscriptionArn string,
+	accessLogSubscription *model.AccessLogSubscription,
 ) error {
-	vpcLatticeSess := m.cloud.Lattice()
-	deleteALSInput := &vpclattice.DeleteAccessLogSubscriptionInput{
-		AccessLogSubscriptionIdentifier: aws.String(accessLogSubscriptionArn),
+	owned, err := m.isOwnedByPolicy(ctx, accessLogSubscription)
+	if err != nil {
+		return err
 	}
-	_, err := vpcLatticeSess.DeleteAccessLogSubscription(ctx, deleteALSInput)
+	if !owned {
+		m.log.Infof(ctx, "Skipping deletion of Access Log Subscription %s not created by Access Log Policy %s",
+			accessLogSubscription.Status.Arn, accessLogSubscription.Spec.ALPNamespacedName)
+		return nil
+	}
+	deleteALSInput := &vpclattice.DeleteAccessLogSubscriptionInput{
+		AccessLogSubscriptionIdentifier: aws.String(accessLogSubscription.Status.Arn),
+	}
+	_, err = m.cloud.Lattice().DeleteAccessLogSubscription(ctx, deleteALSInput)
 	if err != nil {
 		var rnfe *types.ResourceNotFoundException
 		if !errors.As(err, &rnfe) {
@@ -221,12 +245,12 @@ func (m *defaultAccessLogSubscriptionManager) Delete(
 
 func (m *defaultAccessLogSubscriptionManager) getSourceArn(
 	ctx context.Context,
-	sourceType model.SourceType,
-	sourceName string,
+	accessLogSubscription *model.AccessLogSubscription,
 ) (*string, error) {
 	vpcLatticeSess := m.cloud.Lattice()
+	sourceName := accessLogSubscription.Spec.SourceName
 
-	switch sourceType {
+	switch sourceType := accessLogSubscription.Spec.SourceType; sourceType {
 	case model.ServiceNetworkSourceType:
 		serviceNetwork, err := vpcLatticeSess.FindServiceNetwork(ctx, sourceName)
 		if err != nil {
@@ -235,6 +259,11 @@ func (m *defaultAccessLogSubscriptionManager) getSourceArn(
 		return serviceNetwork.SvcNetwork.Arn, nil
 	case model.ServiceSourceType:
 		service, err := vpcLatticeSess.FindService(ctx, sourceName)
+		if err != nil {
+			return nil, err
+		}
+		// The Service name is user-controllable (service-name-override annotation).
+		err = checkSvcOwner(ctx, m.cloud, *service.Arn, sourceName, accessLogSubscription.Spec.ALPNamespacedName.Namespace)
 		if err != nil {
 			return nil, err
 		}
@@ -252,9 +281,28 @@ func (m *defaultAccessLogSubscriptionManager) replaceAccessLogSubscription(
 	if err != nil {
 		return nil, err
 	}
-	err = m.Delete(ctx, accessLogSubscription.Status.Arn)
+	err = m.Delete(ctx, accessLogSubscription)
 	if err != nil {
 		return nil, err
 	}
 	return newAlsStatus, nil
+}
+
+// isOwnedByPolicy reports whether the recorded Access Log Subscription is managed by this
+// cluster and tagged with this Access Log Policy. Tenants cannot set these tags.
+func (m *defaultAccessLogSubscriptionManager) isOwnedByPolicy(
+	ctx context.Context,
+	accessLogSubscription *model.AccessLogSubscription,
+) (bool, error) {
+	resp, err := m.cloud.Lattice().ListTagsForResource(ctx, &vpclattice.ListTagsForResourceInput{
+		ResourceArn: aws.String(accessLogSubscription.Status.Arn),
+	})
+	if err != nil {
+		if services.IsNotFoundError(err) {
+			return false, nil
+		}
+		return false, err
+	}
+	return m.cloud.GetManagedByFromTags(resp.Tags) == m.cloud.DefaultTags()[pkg_aws.TagManagedBy] &&
+		resp.Tags[model.AccessLogPolicyTagKey] == accessLogSubscription.Spec.ALPNamespacedName.String(), nil
 }

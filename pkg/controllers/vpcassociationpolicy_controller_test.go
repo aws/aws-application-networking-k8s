@@ -158,7 +158,7 @@ func (e *vapTestEnv) drainEvents() []string {
 // going through HandleReconcileError, which would silently disable drift
 // detection for VpcAssociationPolicy.
 func Test_VpcAssociationPolicy_PeriodicRequeue(t *testing.T) {
-	e := newVapTestEnv(t, newVapTestPolicy(nil), newVapTestGateway())
+	e := newVapTestEnv(t, newVapTestPolicy(nil), newVapTestGateway(), vapLatticeGatewayClass())
 	interval := 5 * time.Minute
 	config.ReconcileDefaultResyncInterval = interval
 
@@ -181,7 +181,7 @@ func Test_VpcAssociationPolicy_PassesPrivateDnsConfigToManager(t *testing.T) {
 			PrivateDnsPreference:       ptrTo(anv1alpha1.PrivateDnsPreferenceSpecifiedDomainsOnly),
 			PrivateDnsSpecifiedDomains: []anv1alpha1.PrivateDnsDomain{"*.internal.example.com"},
 		}
-	}), newVapTestGateway())
+	}), newVapTestGateway(), vapLatticeGatewayClass())
 
 	var got deploy.VpcAssociationRequest
 	e.manager.EXPECT().UpsertVpcAssociation(gomock.Any(), vapTestGateway, gomock.Any()).DoAndReturn(
@@ -201,7 +201,7 @@ func Test_VpcAssociationPolicy_PassesPrivateDnsConfigToManager(t *testing.T) {
 }
 
 func Test_VpcAssociationPolicy_UnsetPrivateDns_PassesNilToManager(t *testing.T) {
-	e := newVapTestEnv(t, newVapTestPolicy(nil), newVapTestGateway())
+	e := newVapTestEnv(t, newVapTestPolicy(nil), newVapTestGateway(), vapLatticeGatewayClass())
 
 	var got deploy.VpcAssociationRequest
 	e.manager.EXPECT().UpsertVpcAssociation(gomock.Any(), vapTestGateway, gomock.Any()).DoAndReturn(
@@ -219,7 +219,7 @@ func Test_VpcAssociationPolicy_PreferenceOnlyDnsOptions_PassesNilDomains(t *test
 	e := newVapTestEnv(t, newVapTestPolicy(func(spec *anv1alpha1.VpcAssociationPolicySpec) {
 		spec.PrivateDnsEnabled = aws.Bool(true)
 		spec.DnsOptions = &anv1alpha1.VpcAssociationDnsOptions{PrivateDnsPreference: ptrTo(anv1alpha1.PrivateDnsPreferenceAllDomains)}
-	}), newVapTestGateway())
+	}), newVapTestGateway(), vapLatticeGatewayClass())
 
 	var got deploy.VpcAssociationRequest
 	e.manager.EXPECT().UpsertVpcAssociation(gomock.Any(), vapTestGateway, gomock.Any()).DoAndReturn(
@@ -235,7 +235,7 @@ func Test_VpcAssociationPolicy_PreferenceOnlyDnsOptions_PassesNilDomains(t *test
 }
 
 func Test_VpcAssociationPolicy_NoMismatch_SetsProgrammedTrueAndAnnotation(t *testing.T) {
-	e := newVapTestEnv(t, newVapTestPolicy(nil), newVapTestGateway())
+	e := newVapTestEnv(t, newVapTestPolicy(nil), newVapTestGateway(), vapLatticeGatewayClass())
 	e.manager.EXPECT().UpsertVpcAssociation(gomock.Any(), vapTestGateway, gomock.Any()).
 		Return(deploy.VpcAssociationResult{Arn: vapTestSnvaArn}, nil)
 
@@ -262,7 +262,7 @@ func Test_VpcAssociationPolicy_NoMismatch_SetsProgrammedTrueAndAnnotation(t *tes
 func Test_VpcAssociationPolicy_PrivateDnsMismatch_SetsProgrammedFalse_EmitsWarningOnce_Requeues(t *testing.T) {
 	e := newVapTestEnv(t, newVapTestPolicy(func(spec *anv1alpha1.VpcAssociationPolicySpec) {
 		spec.PrivateDnsEnabled = aws.Bool(true)
-	}), newVapTestGateway())
+	}), newVapTestGateway(), vapLatticeGatewayClass())
 	e.manager.EXPECT().UpsertVpcAssociation(gomock.Any(), vapTestGateway, gomock.Any()).
 		Return(deploy.VpcAssociationResult{
 			Arn:         vapTestSnvaArn,
@@ -295,7 +295,7 @@ func Test_VpcAssociationPolicy_PrivateDnsMismatch_SetsProgrammedFalse_EmitsWarni
 func Test_VpcAssociationPolicy_MismatchResolved_FlipsProgrammedBackToTrue(t *testing.T) {
 	e := newVapTestEnv(t, newVapTestPolicy(func(spec *anv1alpha1.VpcAssociationPolicySpec) {
 		spec.PrivateDnsEnabled = aws.Bool(true)
-	}), newVapTestGateway())
+	}), newVapTestGateway(), vapLatticeGatewayClass())
 	gomock.InOrder(
 		e.manager.EXPECT().UpsertVpcAssociation(gomock.Any(), vapTestGateway, gomock.Any()).
 			Return(deploy.VpcAssociationResult{
@@ -321,7 +321,7 @@ func Test_VpcAssociationPolicy_MismatchResolved_FlipsProgrammedBackToTrue(t *tes
 }
 
 func Test_VpcAssociationPolicy_RetryError_SetsProgrammedPending_NoAnnotation(t *testing.T) {
-	e := newVapTestEnv(t, newVapTestPolicy(nil), newVapTestGateway())
+	e := newVapTestEnv(t, newVapTestPolicy(nil), newVapTestGateway(), vapLatticeGatewayClass())
 	e.manager.EXPECT().UpsertVpcAssociation(gomock.Any(), vapTestGateway, gomock.Any()).
 		Return(deploy.VpcAssociationResult{Arn: vapTestSnvaArn},
 			fmt.Errorf("%w, vpc association status in CREATE_IN_PROGRESS", lattice_runtime.NewRetryError()))
@@ -342,7 +342,7 @@ func Test_VpcAssociationPolicy_RetryError_SetsProgrammedPending_NoAnnotation(t *
 }
 
 func Test_VpcAssociationPolicy_ValidationError_SetsReconcileFailed_DeterministicMessage(t *testing.T) {
-	e := newVapTestEnv(t, newVapTestPolicy(nil), newVapTestGateway())
+	e := newVapTestEnv(t, newVapTestPolicy(nil), newVapTestGateway(), vapLatticeGatewayClass())
 	for _, requestId := range []string{"req-1", "req-2"} {
 		e.manager.EXPECT().UpsertVpcAssociation(gomock.Any(), vapTestGateway, gomock.Any()).
 			Return(deploy.VpcAssociationResult{}, fmt.Errorf("operation error VPC Lattice: CreateServiceNetworkVpcAssociation, RequestID: %s, %w",
@@ -368,7 +368,7 @@ func Test_VpcAssociationPolicy_ValidationError_SetsReconcileFailed_Deterministic
 }
 
 func Test_VpcAssociationPolicy_ServiceNetworkNotFound_SetsProgrammedPending(t *testing.T) {
-	e := newVapTestEnv(t, newVapTestPolicy(nil), newVapTestGateway())
+	e := newVapTestEnv(t, newVapTestPolicy(nil), newVapTestGateway(), vapLatticeGatewayClass())
 	e.manager.EXPECT().UpsertVpcAssociation(gomock.Any(), vapTestGateway, gomock.Any()).
 		Return(deploy.VpcAssociationResult{}, services.NewNotFoundError("ServiceNetwork", vapTestGateway))
 
@@ -387,7 +387,7 @@ func Test_VpcAssociationPolicy_AssociateWithVpcFalse_SetsProgrammedTrueAndAccept
 	e := newVapTestEnv(t, newVapTestPolicy(func(spec *anv1alpha1.VpcAssociationPolicySpec) {
 		spec.AssociateWithVpc = aws.Bool(false)
 		spec.PrivateDnsEnabled = aws.Bool(true)
-	}), newVapTestGateway())
+	}), newVapTestGateway(), vapLatticeGatewayClass())
 	e.manager.EXPECT().DeleteVpcAssociation(gomock.Any(), vapTestGateway).Return(nil)
 
 	_, err := e.reconcile(t)
@@ -409,7 +409,7 @@ func Test_VpcAssociationPolicy_AssociateWithVpcFalse_SetsProgrammedTrueAndAccept
 func Test_VpcAssociationPolicy_AssociateWithVpcFalse_DeleteInProgress_SetsPending(t *testing.T) {
 	e := newVapTestEnv(t, newVapTestPolicy(func(spec *anv1alpha1.VpcAssociationPolicySpec) {
 		spec.AssociateWithVpc = aws.Bool(false)
-	}), newVapTestGateway())
+	}), newVapTestGateway(), vapLatticeGatewayClass())
 	e.manager.EXPECT().DeleteVpcAssociation(gomock.Any(), vapTestGateway).Return(lattice_runtime.NewRetryError())
 
 	result, err := e.reconcile(t)
@@ -499,7 +499,7 @@ func ptrTo[T any](v T) *T {
 func Test_VpcAssociationPolicy_RamSharedNoMismatch_MessageSaysSecurityGroupsUnmanaged(t *testing.T) {
 	e := newVapTestEnv(t, newVapTestPolicy(func(spec *anv1alpha1.VpcAssociationPolicySpec) {
 		spec.SecurityGroupIds = []anv1alpha1.SecurityGroupId{"sg-123456789"}
-	}), newVapTestGateway())
+	}), newVapTestGateway(), vapLatticeGatewayClass())
 	e.manager.EXPECT().UpsertVpcAssociation(gomock.Any(), vapTestGateway, gomock.Any()).
 		Return(deploy.VpcAssociationResult{Arn: vapTestSnvaArn, RamShared: true}, nil)
 
@@ -514,7 +514,7 @@ func Test_VpcAssociationPolicy_RamSharedNoMismatch_MessageSaysSecurityGroupsUnma
 }
 
 func Test_VpcAssociationPolicy_TransientError_KeepsProgrammedTrue(t *testing.T) {
-	e := newVapTestEnv(t, newVapTestPolicy(nil), newVapTestGateway())
+	e := newVapTestEnv(t, newVapTestPolicy(nil), newVapTestGateway(), vapLatticeGatewayClass())
 	gomock.InOrder(
 		e.manager.EXPECT().UpsertVpcAssociation(gomock.Any(), vapTestGateway, gomock.Any()).
 			Return(deploy.VpcAssociationResult{Arn: vapTestSnvaArn}, nil),
@@ -558,7 +558,7 @@ func Test_VpcAssociationPolicy_Deleting_DeletesAssociationWithoutStatusWrites(t 
 	vap := newVapTestPolicy(nil)
 	vap.DeletionTimestamp = &now
 	vap.Finalizers = []string{finalizer}
-	e := newVapTestEnv(t, vap, newVapTestGateway())
+	e := newVapTestEnv(t, vap, newVapTestGateway(), vapLatticeGatewayClass())
 	gomock.InOrder(
 		e.manager.EXPECT().DeleteVpcAssociation(gomock.Any(), vapTestGateway).Return(lattice_runtime.NewRetryError()),
 		e.manager.EXPECT().DeleteVpcAssociation(gomock.Any(), vapTestGateway).Return(nil),

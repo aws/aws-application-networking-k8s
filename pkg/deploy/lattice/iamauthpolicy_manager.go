@@ -38,8 +38,8 @@ func (m *IAMAuthPolicyManager) Put(ctx context.Context, policy model.IAMAuthPoli
 
 func (m *IAMAuthPolicyManager) putSn(ctx context.Context, policy model.IAMAuthPolicy) (model.IAMAuthPolicyStatus, error) {
 	// No ownership check here (unlike putSvc): ServiceNetworks are commonly
-	// created and shared outside this controller, and the name comes from the
-	// Gateway, not a tenant-controllable annotation.
+	// created and shared outside this controller. The name comes from the
+	// Gateway, so anyone who can create a Gateway controls the matching SN's auth.
 	sn, err := m.cloud.Lattice().FindServiceNetwork(ctx, policy.Name)
 	if err != nil {
 		return model.IAMAuthPolicyStatus{}, err
@@ -79,13 +79,8 @@ func (m *IAMAuthPolicyManager) putSvc(ctx context.Context, policy model.IAMAuthP
 
 	// The Service name is user-controllable (service-name-override annotation),
 	// so require ownership before mutating a foreign-owned Service's auth policy.
-	owned, err := m.cloud.IsArnManaged(ctx, *svc.Arn)
-	if err != nil {
+	if err := checkSvcOwner(ctx, m.cloud, *svc.Arn, policy.Name, policy.Namespace); err != nil {
 		return model.IAMAuthPolicyStatus{}, err
-	}
-	if !owned {
-		return model.IAMAuthPolicyStatus{}, services.NewConflictError("service", policy.Name,
-			"Found existing resource not owned by controller")
 	}
 
 	// See putSn for the rationale; same skip-if-already-in-sync logic.
@@ -217,12 +212,13 @@ func (m *IAMAuthPolicyManager) deleteSvc(ctx context.Context, policy model.IAMAu
 		}
 		policy.ResourceId = *svc.Id
 	}
+	// Name the Service by ID in errors; the Lattice name can reveal another namespace.
+	policy.Name = policy.ResourceId
 
-	// ResourceId/Name come from the IAMAuthPolicy's own annotations, which a
-	// tenant can forge to point at a foreign-owned Service. Resolve the ARN and
-	// verify ownership before mutating, so a forged annotation cannot make the
-	// controller disable IAM auth / delete the auth policy on another cluster's
-	// Service. If the Service is gone or not ours, treat delete as a no-op.
+	// ResourceId comes from the IAMAuthPolicy's own annotations, which a
+	// tenant can forge to point at a Service it does not own. Resolve the ARN and
+	// verify ownership before mutating. If the Service is gone, delete is a no-op;
+	// if it is not ours, return the ConflictError so the caller can skip and report it.
 	svc, err := m.cloud.Lattice().GetService(ctx, &vpclattice.GetServiceInput{
 		ServiceIdentifier: &policy.ResourceId,
 	})
@@ -232,12 +228,11 @@ func (m *IAMAuthPolicyManager) deleteSvc(ctx context.Context, policy model.IAMAu
 		}
 		return model.IAMAuthPolicyStatus{}, err
 	}
-	owned, err := m.cloud.IsArnManaged(ctx, *svc.Arn)
-	if err != nil {
-		return model.IAMAuthPolicyStatus{}, err
-	}
-	if !owned {
-		return model.IAMAuthPolicyStatus{ResourceId: policy.ResourceId}, nil
+	if err := checkSvcOwner(ctx, m.cloud, *svc.Arn, policy.Name, policy.Namespace); err != nil {
+		if errors.Is(err, errSvcMissingRouteTags) {
+			err = services.NewConflictError("service", policy.Name, err.Error())
+		}
+		return model.IAMAuthPolicyStatus{ResourceId: policy.ResourceId}, err
 	}
 
 	err = m.disableSvcIAMAuth(ctx, policy.ResourceId)

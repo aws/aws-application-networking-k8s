@@ -33,7 +33,8 @@ The full schema is documented in the [API reference](../api-reference.md#applica
 When attaching a VpcAssociationPolicy to a resource, the following restrictions apply:
 
 * Policies must be attached to *Gateway* resource.
-* The attached resource must exist in the same namespace as the policy resource.
+* The attached resource must exist in the same namespace as the policy resource. A policy whose `targetRef.namespace`
+  differs from its own namespace is marked `Invalid`.
 
 The security group and private DNS settings will not take effect if:
 
@@ -45,6 +46,14 @@ Additionally:
 * On a RAM-shared service network the controller creates a missing association with the policy's settings, but it
   never updates security groups or tags of an existing association, and never updates private DNS settings of or
   deletes an association it did not create.
+* The controller only creates, updates, or deletes a VPC association when a Gateway managed by this controller in
+  the policy's namespace maps to the target service network, so a policy whose `targetRef` names a service network
+  owned by another namespace's Gateway is a no-op. Anyone who can create such a Gateway (and, in
+  `ServiceNetworkOverrideMode`, any Gateway, since all map to the default service network) controls that service
+  network's association, so limit Gateway creation to trusted operators.
+* Delete the VpcAssociationPolicy before its Gateway. The controller blocks the Gateway's deletion until the policy
+  is gone, so that the policy's finalizer can remove the VPC association before the Gateway (and its service-network
+  mapping) disappears.
 * The association created at controller start-up for `DEFAULT_SERVICE_NETWORK` is created without private DNS.
 
 ### Private DNS for custom domain names

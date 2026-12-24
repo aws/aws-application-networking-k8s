@@ -218,6 +218,17 @@ func (r *gatewayReconciler) reconcileDelete(ctx context.Context, gw *gwv1.Gatewa
 		}
 	}
 
+	vaps := &anv1alpha1.VpcAssociationPolicyList{}
+	if err := r.client.List(ctx, vaps, client.InNamespace(gw.Namespace)); err != nil {
+		return err
+	}
+	for i := range vaps.Items {
+		if p := &vaps.Items[i]; vpcAssociationPolicyNeedsGateway(p, gw.Name) {
+			return fmt.Errorf("cannot delete gateway %s/%s - VpcAssociationPolicy %s/%s targets it; delete the policy first",
+				gw.Namespace, gw.Name, p.Namespace, p.Name)
+		}
+	}
+
 	err = r.finalizerManager.RemoveFinalizers(ctx, gw, gatewayFinalizer)
 	if err != nil {
 		return err

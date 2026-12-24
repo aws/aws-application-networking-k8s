@@ -43,6 +43,7 @@ import (
 	"github.com/aws/aws-application-networking-k8s/pkg/config"
 	"github.com/aws/aws-application-networking-k8s/pkg/controllers/predicates"
 	"github.com/aws/aws-application-networking-k8s/pkg/deploy"
+	"github.com/aws/aws-application-networking-k8s/pkg/deploy/lattice"
 	"github.com/aws/aws-application-networking-k8s/pkg/gateway"
 	"github.com/aws/aws-application-networking-k8s/pkg/k8s"
 	"github.com/aws/aws-application-networking-k8s/pkg/model/core"
@@ -214,7 +215,10 @@ func (r *accessLogPolicyReconciler) reconcileUpsert(ctx context.Context, alp *an
 
 	stack, err := r.buildAndDeployModel(ctx, alp, targetRefName)
 	if err != nil {
-		if services.IsConflictError(err) {
+		if lattice.IsServiceOwnerConflict(err) {
+			r.eventRecorder.Event(alp, corev1.EventTypeWarning, k8s.FailedReconcileEvent, err.Error())
+			return r.updateAccessLogPolicyStatus(ctx, alp, gwv1.PolicyReasonConflicted, err.Error())
+		} else if services.IsConflictError(err) {
 			message := "An Access Log Policy with a Destination Arn for the same destination type already exists for this targetRef"
 			r.eventRecorder.Event(alp, corev1.EventTypeWarning, k8s.FailedReconcileEvent, message)
 			return r.updateAccessLogPolicyStatus(ctx, alp, gwv1.PolicyReasonConflicted, message)

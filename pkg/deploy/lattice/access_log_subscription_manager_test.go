@@ -93,6 +93,16 @@ func TestAccessLogSubscriptionManager(t *testing.T) {
 		AccessLogSubscriptionIdentifier: aws.String(accessLogSubscriptionArn),
 	}
 	deleteALSOutput := &vpclattice.DeleteAccessLogSubscriptionOutput{}
+	expectOwnedALS := func(times int) {
+		mockLattice.EXPECT().ListTagsForResource(ctx, &vpclattice.ListTagsForResourceInput{
+			ResourceArn: aws.String(accessLogSubscriptionArn),
+		}).Return(&vpclattice.ListTagsForResourceOutput{Tags: ownedALSTags(cloud)}, nil).Times(times)
+	}
+	expectOwnedService := func() {
+		mockLattice.EXPECT().ListTagsForResource(ctx, &vpclattice.ListTagsForResourceInput{
+			ResourceArn: aws.String(serviceArn),
+		}).Return(&vpclattice.ListTagsForResourceOutput{Tags: ownedServiceTags(cloud)}, nil)
+	}
 
 	t.Run("Create_NewALSForServiceNetwork_ReturnsNewALSStatus", func(t *testing.T) {
 		accessLogSubscription := simpleAccessLogSubscription(core.CreateEvent)
@@ -115,6 +125,7 @@ func TestAccessLogSubscriptionManager(t *testing.T) {
 		}
 
 		mockLattice.EXPECT().FindService(ctx, sourceName).Return(findServiceOutput, nil)
+		expectOwnedService()
 		mockLattice.EXPECT().CreateAccessLogSubscription(ctx, createALSForSvcInput).Return(createALSOutput, nil)
 
 		mgr := NewAccessLogSubscriptionManager(gwlog.FallbackLogger, cloud)
@@ -152,6 +163,7 @@ func TestAccessLogSubscriptionManager(t *testing.T) {
 		}
 
 		mockLattice.EXPECT().FindService(ctx, sourceName).Return(findServiceOutput, nil)
+		expectOwnedService()
 		mockLattice.EXPECT().CreateAccessLogSubscription(ctx, createALSForSvcInput).Return(nil, createALSErr)
 
 		mgr := NewAccessLogSubscriptionManager(gwlog.FallbackLogger, cloud)
@@ -276,9 +288,9 @@ func TestAccessLogSubscriptionManager(t *testing.T) {
 			ResourceArn: aws.String(accessLogSubscriptionArn),
 		}
 		listTagsOutput := &vpclattice.ListTagsForResourceOutput{
-			Tags: services.Tags{
+			Tags: cloud.DefaultTagsMergedWith(services.Tags{
 				model.AccessLogPolicyTagKey: accessLogPolicyNamespacedName.String(),
-			},
+			}),
 		}
 
 		mockLattice.EXPECT().FindServiceNetwork(ctx, sourceName).Return(serviceNetworkInfo, nil)
@@ -318,6 +330,7 @@ func TestAccessLogSubscriptionManager(t *testing.T) {
 	})
 
 	t.Run("Update_ALSAlreadyInSync_SkipsUpdateAndReturnsSuccess", func(t *testing.T) {
+		expectOwnedALS(1)
 		// When the live destination ARN matches the desired one, the manager
 		// should skip UpdateAccessLogSubscription entirely and only reconcile
 		// tags. This avoids a redundant mutation call on every reconcile when
@@ -340,6 +353,7 @@ func TestAccessLogSubscriptionManager(t *testing.T) {
 	})
 
 	t.Run("Update_ALSWithDifferentDestination_UpdatesALSAndReturnsSuccess", func(t *testing.T) {
+		expectOwnedALS(1)
 		// Live destination differs from desired: UpdateAccessLogSubscription
 		// must be called.
 		accessLogSubscription := simpleAccessLogSubscription(core.UpdateEvent)
@@ -365,6 +379,7 @@ func TestAccessLogSubscriptionManager(t *testing.T) {
 	})
 
 	t.Run("Update_ALSWithDifferentDestinationType_CreatesNewALSThenDeletesOldALSAndReturnsNewALSStatus", func(t *testing.T) {
+		expectOwnedALS(2)
 		newAccessLogSubscriptionArn := accessLogSubscriptionArn + "new"
 		accessLogSubscription := simpleAccessLogSubscription(core.UpdateEvent)
 		accessLogSubscription.Status = &model.AccessLogSubscriptionStatus{
@@ -399,6 +414,7 @@ func TestAccessLogSubscriptionManager(t *testing.T) {
 	})
 
 	t.Run("Update_ALSWithDifferentSource_CreatesNewALSThenDeletesOldALSAndReturnsNewALSStatus", func(t *testing.T) {
+		expectOwnedALS(2)
 		newAccessLogSubscriptionArn := accessLogSubscriptionArn + "new"
 		newSourceArn := serviceNetworkArn + "new"
 		newSourceName := sourceName + "new"
@@ -435,6 +451,7 @@ func TestAccessLogSubscriptionManager(t *testing.T) {
 	})
 
 	t.Run("Update_ALSDoesNotExistOnGet_CreatesNewALS", func(t *testing.T) {
+		expectOwnedALS(1)
 		newAccessLogSubscriptionArn := accessLogSubscriptionArn + "new"
 		accessLogSubscription := simpleAccessLogSubscription(core.UpdateEvent)
 		accessLogSubscription.Status = &model.AccessLogSubscriptionStatus{
@@ -456,6 +473,7 @@ func TestAccessLogSubscriptionManager(t *testing.T) {
 	})
 
 	t.Run("Update_ALSDoesNotExistOnUpdate_CreatesNewALS", func(t *testing.T) {
+		expectOwnedALS(1)
 		newAccessLogSubscriptionArn := accessLogSubscriptionArn + "new"
 		accessLogSubscription := simpleAccessLogSubscription(core.UpdateEvent)
 		accessLogSubscription.Status = &model.AccessLogSubscriptionStatus{
@@ -486,6 +504,7 @@ func TestAccessLogSubscriptionManager(t *testing.T) {
 	})
 
 	t.Run("Update_AccessDeniedExceptionReceivedOnGet_ReturnsInvalidError", func(t *testing.T) {
+		expectOwnedALS(1)
 		accessLogSubscription := simpleAccessLogSubscription(core.UpdateEvent)
 		accessLogSubscription.Status = &model.AccessLogSubscriptionStatus{
 			Arn: accessLogSubscriptionArn,
@@ -501,6 +520,7 @@ func TestAccessLogSubscriptionManager(t *testing.T) {
 	})
 
 	t.Run("Update_AccessDeniedExceptionReceivedOnUpdate_ReturnsInvalidError", func(t *testing.T) {
+		expectOwnedALS(1)
 		accessLogSubscription := simpleAccessLogSubscription(core.UpdateEvent)
 		accessLogSubscription.Status = &model.AccessLogSubscriptionStatus{
 			Arn: accessLogSubscriptionArn,
@@ -525,6 +545,7 @@ func TestAccessLogSubscriptionManager(t *testing.T) {
 	})
 
 	t.Run("Update_ServiceNetworkDoesNotExist_ReturnsNotFoundError", func(t *testing.T) {
+		expectOwnedALS(1)
 		accessLogSubscription := simpleAccessLogSubscription(core.UpdateEvent)
 		accessLogSubscription.Status = &model.AccessLogSubscriptionStatus{
 			Arn: accessLogSubscriptionArn,
@@ -551,6 +572,7 @@ func TestAccessLogSubscriptionManager(t *testing.T) {
 	})
 
 	t.Run("Update_ServiceDoesNotExist_ReturnsNotFoundError", func(t *testing.T) {
+		expectOwnedALS(1)
 		accessLogSubscription := simpleAccessLogSubscription(core.UpdateEvent)
 		accessLogSubscription.Status = &model.AccessLogSubscriptionStatus{
 			Arn: accessLogSubscriptionArn,
@@ -577,14 +599,16 @@ func TestAccessLogSubscriptionManager(t *testing.T) {
 	})
 
 	t.Run("Test_Delete_AccessLogSubscriptionExists_ReturnsSuccess", func(t *testing.T) {
+		expectOwnedALS(1)
 		mockLattice.EXPECT().DeleteAccessLogSubscription(ctx, deleteALSInput).Return(deleteALSOutput, nil)
 
 		mgr := NewAccessLogSubscriptionManager(gwlog.FallbackLogger, cloud)
-		err := mgr.Delete(ctx, accessLogSubscriptionArn)
+		err := mgr.Delete(ctx, deletedAccessLogSubscription())
 		assert.Nil(t, err)
 	})
 
 	t.Run("Delete_ALSDoesNotExist_ReturnsSuccess", func(t *testing.T) {
+		expectOwnedALS(1)
 		deleteALSErr := &types.ResourceNotFoundException{
 			ResourceType: aws.String("ACCESS_LOG_SUBSCRIPTION"),
 		}
@@ -592,7 +616,7 @@ func TestAccessLogSubscriptionManager(t *testing.T) {
 		mockLattice.EXPECT().DeleteAccessLogSubscription(ctx, deleteALSInput).Return(nil, deleteALSErr)
 
 		mgr := NewAccessLogSubscriptionManager(gwlog.FallbackLogger, cloud)
-		err := mgr.Delete(ctx, accessLogSubscriptionArn)
+		err := mgr.Delete(ctx, deletedAccessLogSubscription())
 		assert.Nil(t, err)
 	})
 }
@@ -699,6 +723,8 @@ func Test_AccessLogSubscriptionManager_WithAdditionalTags_Update(t *testing.T) {
 		Arn: aws.String(accessLogSubscriptionArn),
 	}
 
+	mockLattice.EXPECT().ListTagsForResource(ctx, gomock.Any()).Return(
+		&vpclattice.ListTagsForResourceOutput{Tags: ownedALSTags(cloud)}, nil)
 	mockLattice.EXPECT().GetAccessLogSubscription(ctx, getALSInput).Return(getALSOutput, nil)
 	mockLattice.EXPECT().FindServiceNetwork(ctx, sourceName).Return(serviceNetworkInfo, nil)
 	mockLattice.EXPECT().UpdateAccessLogSubscription(ctx, updateALSInput).Return(updateALSOutput, nil)
@@ -759,6 +785,8 @@ func Test_AccessLogSubscriptionManager_AlreadyInSync_TagsStillReconciled(t *test
 		DestinationArn: aws.String(s3DestinationArn),
 	}
 
+	mockLattice.EXPECT().ListTagsForResource(ctx, gomock.Any()).Return(
+		&vpclattice.ListTagsForResourceOutput{Tags: ownedALSTags(cloud)}, nil)
 	mockLattice.EXPECT().GetAccessLogSubscription(ctx, getALSInput).Return(getALSOutput, nil)
 	mockLattice.EXPECT().FindServiceNetwork(ctx, sourceName).Return(serviceNetworkInfo, nil)
 	// UpdateAccessLogSubscription must not be called.
@@ -768,4 +796,18 @@ func Test_AccessLogSubscriptionManager_AlreadyInSync_TagsStillReconciled(t *test
 	resp, err := mgr.Update(ctx, accessLogSubscription)
 	assert.Nil(t, err)
 	assert.Equal(t, accessLogSubscriptionArn, resp.Arn)
+}
+
+func ownedALSTags(cloud pkg_aws.Cloud) services.Tags {
+	return cloud.DefaultTagsMergedWith(services.Tags{model.AccessLogPolicyTagKey: accessLogPolicyNamespacedName.String()})
+}
+
+func ownedServiceTags(cloud pkg_aws.Cloud) services.Tags {
+	return cloud.DefaultTagsMergedWith(services.Tags{model.K8SRouteNamespaceKey: accessLogPolicyNamespacedName.Namespace})
+}
+
+func deletedAccessLogSubscription() *model.AccessLogSubscription {
+	als := simpleAccessLogSubscription(core.DeleteEvent)
+	als.Status = &model.AccessLogSubscriptionStatus{Arn: accessLogSubscriptionArn}
+	return als
 }

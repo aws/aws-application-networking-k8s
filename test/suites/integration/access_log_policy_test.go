@@ -1508,6 +1508,77 @@ var _ = Describe("Access Log Policy", Ordered, func() {
 		}).Should(Succeed())
 	})
 
+	It("does not attach to or remove subscriptions of a VPC Lattice Service of another namespace", func() {
+		victimName := "alp-xns-victim-" + utils.RandomAlphaString(8)
+		svcResp, err := testFramework.LatticeClient.CreateService(ctx, &vpclattice.CreateServiceInput{
+			Name: aws.String(victimName),
+			Tags: testFramework.Cloud.DefaultTagsMergedWith(services.Tags{
+				lattice.K8SRouteNamespaceKey: k8snamespace + "-victim",
+			}),
+		})
+		Expect(err).To(BeNil())
+		alsResp, err := testFramework.LatticeClient.CreateAccessLogSubscription(ctx, &vpclattice.CreateAccessLogSubscriptionInput{
+			ResourceIdentifier: svcResp.Arn,
+			DestinationArn:     aws.String(bucketArn),
+			Tags: testFramework.Cloud.DefaultTagsMergedWith(services.Tags{
+				lattice.AccessLogPolicyTagKey: k8snamespace + "-victim/policy",
+			}),
+		})
+		Expect(err).To(BeNil())
+		DeferCleanup(func() {
+			testFramework.LatticeClient.DeleteAccessLogSubscription(ctx, &vpclattice.DeleteAccessLogSubscriptionInput{
+				AccessLogSubscriptionIdentifier: alsResp.Arn,
+			})
+			_, err := testFramework.LatticeClient.DeleteService(ctx, &vpclattice.DeleteServiceInput{ServiceIdentifier: svcResp.Id})
+			Expect(err).To(BeNil())
+		})
+		expectVictimUnchanged := func() {
+			Consistently(func(g Gomega) {
+				out, err := testFramework.LatticeClient.ListAccessLogSubscriptions(ctx, &vpclattice.ListAccessLogSubscriptionsInput{
+					ResourceIdentifier: svcResp.Arn,
+				})
+				g.Expect(err).To(BeNil())
+				g.Expect(out.Items).To(HaveLen(1))
+				g.Expect(out.Items[0].Arn).To(Equal(alsResp.Arn))
+			}).WithTimeout(30 * time.Second).WithPolling(5 * time.Second).Should(Succeed())
+		}
+		newPolicy := func(name, routeName string, annotations map[string]string) *anv1alpha1.AccessLogPolicy {
+			alp := &anv1alpha1.AccessLogPolicy{
+				ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: k8snamespace, Annotations: annotations},
+				Spec: anv1alpha1.AccessLogPolicySpec{
+					DestinationArn: aws.String(bucketArn),
+					TargetRef: &gwv1alpha2.NamespacedPolicyTargetReference{
+						Group: gwv1.GroupName,
+						Kind:  "HTTPRoute",
+						Name:  gwv1alpha2.ObjectName(routeName),
+					},
+				},
+			}
+			testFramework.ExpectCreated(ctx, alp)
+			return alp
+		}
+		decoy := testFramework.NewHttpRoute(testGateway, httpK8sService, "Service")
+		decoy.Name = "alp-xns-decoy"
+		decoy.Annotations = map[string]string{"application-networking.k8s.aws/service-name-override": victimName}
+		testFramework.ExpectCreated(ctx, decoy)
+		DeferCleanup(func() { testFramework.ExpectDeletedThenNotFound(ctx, decoy) })
+		newPolicy("alp-xns-override", decoy.Name, nil)
+		expectVictimUnchanged()
+
+		// The recorded subscription annotation is user-editable.
+		forged := map[string]string{anv1alpha1.AccessLogSubscriptionAnnotationKey: *alsResp.Arn}
+		alp := newPolicy("alp-xns-forged", httpRoute.Name, forged)
+		expectVictimUnchanged()
+
+		Eventually(func(g Gomega) {
+			g.Expect(testFramework.Client.Get(ctx, client.ObjectKeyFromObject(alp), alp)).To(Succeed())
+			alp.Annotations[anv1alpha1.AccessLogSubscriptionAnnotationKey] = *alsResp.Arn
+			g.Expect(testFramework.Client.Update(ctx, alp)).To(Succeed())
+		}).Should(Succeed())
+		testFramework.ExpectDeletedThenNotFound(ctx, alp)
+		expectVictimUnchanged()
+	})
+
 	AfterEach(func() {
 		// Delete Access Log Policies in test namespace
 		alps := &anv1alpha1.AccessLogPolicyList{}

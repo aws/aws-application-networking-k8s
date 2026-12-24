@@ -166,6 +166,11 @@ func (c *IAMAuthPolicyController) reconcileDelete(ctx context.Context, k8sPolicy
 }
 
 func (c *IAMAuthPolicyController) reconcileUpsert(ctx context.Context, k8sPolicy *anv1alpha1.IAMAuthPolicy) error {
+	if tr := k8sPolicy.Spec.TargetRef; tr.Namespace != nil && string(*tr.Namespace) != k8sPolicy.Namespace {
+		msg := fmt.Sprintf("targetRef namespace %q must match the IAMAuthPolicy namespace %q", *tr.Namespace, k8sPolicy.Namespace)
+		return c.ph.UpdateAcceptedCondition(ctx, k8sPolicy, gwv1.PolicyReasonInvalid, msg)
+	}
+
 	// Accepted=True is written only after VPC Lattice accepts the policy, so the
 	// condition reflects the PutAuthPolicy result and is written once per reconcile.
 	if reason, msg := c.ph.Validate(ctx, k8sPolicy); reason != policy.ReasonAccepted {
@@ -276,6 +281,11 @@ func (c *IAMAuthPolicyController) handleLatticeResourceChange(ctx context.Contex
 		}
 	}
 	_, err := c.pm.Delete(ctx, prevModel)
+	if services.IsConflictError(err) {
+		c.eventRecorder.Event(k8sPolicy, corev1.EventTypeWarning, k8s.IAMAuthPolicyEventReasonSkippedCleanup,
+			fmt.Sprintf("Skipped removing IAM auth from VPC Lattice service %s: %s", prevModel.ResourceId, err))
+		return nil
+	}
 	return services.IgnoreNotFound(err)
 }
 
@@ -392,6 +402,7 @@ func (c *IAMAuthPolicyController) getLatticeAnnotation(k8sPolicy *anv1alpha1.IAM
 	return model.IAMAuthPolicy{
 		Type:       resourceType,
 		ResourceId: resourceId,
+		Namespace:  k8sPolicy.Namespace,
 	}, true
 }
 
@@ -406,11 +417,6 @@ func (c *IAMAuthPolicyController) targetRefToResourceName(
 	}
 
 	if targetRef.Kind == "HTTPRoute" || targetRef.Kind == "GRPCRoute" {
-		namespace := k8sPolicy.Namespace
-		if targetRef.Namespace != nil {
-			namespace = string(*targetRef.Namespace)
-		}
-
 		targetRefObj, err := c.ph.GetTargetRefObj(ctx, k8sPolicy)
 		if err != nil {
 			return "", fmt.Errorf("failed to get target route: %w", err)
@@ -421,7 +427,7 @@ func (c *IAMAuthPolicyController) targetRefToResourceName(
 			return "", fmt.Errorf("route '%s' has %w", targetRef.Name, err)
 		}
 
-		return utils.LatticeServiceName(string(targetRef.Name), namespace, serviceNameOverride), nil
+		return utils.LatticeServiceName(string(targetRef.Name), k8sPolicy.Namespace, serviceNameOverride), nil
 	}
 
 	return "", fmt.Errorf("unsupported targetRef kind: %s", targetRef.Kind)

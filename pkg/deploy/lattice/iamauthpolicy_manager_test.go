@@ -171,7 +171,8 @@ func Test_IAMAuthPolicyManager_Put_Service_InSync(t *testing.T) {
 	mockLattice.EXPECT().ListTagsForResource(ctx, gomock.Any()).Return(
 		&vpclattice.ListTagsForResourceOutput{
 			Tags: map[string]string{
-				"application-networking.k8s.aws/ManagedBy": "account-id/cluster/vpc-id",
+				"application-networking.k8s.aws/ManagedBy":      "account-id/cluster/vpc-id",
+				"application-networking.k8s.aws/RouteNamespace": "ns-1",
 			},
 		}, nil)
 	mockLattice.EXPECT().GetAuthPolicy(ctx, gomock.Any()).Return(
@@ -183,9 +184,10 @@ func Test_IAMAuthPolicyManager_Put_Service_InSync(t *testing.T) {
 
 	mgr := NewIAMAuthPolicyManager(cloud)
 	status, err := mgr.Put(ctx, model.IAMAuthPolicy{
-		Type:   model.ServiceType,
-		Name:   "test-service",
-		Policy: testPolicyDoc,
+		Type:      model.ServiceType,
+		Name:      "test-service",
+		Policy:    testPolicyDoc,
+		Namespace: "ns-1",
 	})
 	assert.NoError(t, err)
 	assert.Equal(t, "svc-5678", status.ResourceId)
@@ -234,7 +236,8 @@ func Test_IAMAuthPolicyManager_PutSvc_Owned_Writes(t *testing.T) {
 	mockLattice.EXPECT().ListTagsForResource(ctx, gomock.Any()).Return(
 		&vpclattice.ListTagsForResourceOutput{
 			Tags: map[string]string{
-				"application-networking.k8s.aws/ManagedBy": "account-id/cluster/vpc-id",
+				"application-networking.k8s.aws/ManagedBy":      "account-id/cluster/vpc-id",
+				"application-networking.k8s.aws/RouteNamespace": "ns-1",
 			},
 		}, nil)
 	mockLattice.EXPECT().GetAuthPolicy(ctx, gomock.Any()).Return(
@@ -249,9 +252,10 @@ func Test_IAMAuthPolicyManager_PutSvc_Owned_Writes(t *testing.T) {
 
 	mgr := NewIAMAuthPolicyManager(cloud)
 	status, err := mgr.Put(ctx, model.IAMAuthPolicy{
-		Type:   model.ServiceType,
-		Name:   "test-service",
-		Policy: testPolicyDoc,
+		Type:      model.ServiceType,
+		Name:      "test-service",
+		Policy:    testPolicyDoc,
+		Namespace: "ns-1",
 	})
 	assert.NoError(t, err)
 	assert.Equal(t, "svc-5678", status.ResourceId)
@@ -284,8 +288,9 @@ func Test_IAMAuthPolicyManager_DeleteSvc_ForeignOwned_Skipped(t *testing.T) {
 	status, err := mgr.Delete(ctx, model.IAMAuthPolicy{
 		Type:       model.ServiceType,
 		ResourceId: "svc-foreign", // forged annotation value
+		Namespace:  "ns-1",
 	})
-	assert.NoError(t, err)
+	assert.True(t, mocks.IsConflictError(err), "expected ConflictError, got: %v", err)
 	assert.Equal(t, "svc-foreign", status.ResourceId)
 }
 
@@ -305,7 +310,8 @@ func Test_IAMAuthPolicyManager_DeleteSvc_Owned(t *testing.T) {
 	mockLattice.EXPECT().ListTagsForResource(ctx, gomock.Any()).Return(
 		&vpclattice.ListTagsForResourceOutput{
 			Tags: map[string]string{
-				"application-networking.k8s.aws/ManagedBy": "account-id/cluster/vpc-id",
+				"application-networking.k8s.aws/ManagedBy":      "account-id/cluster/vpc-id",
+				"application-networking.k8s.aws/RouteNamespace": "ns-1",
 			},
 		}, nil)
 	mockLattice.EXPECT().UpdateService(ctx, gomock.Any()).Return(
@@ -317,6 +323,7 @@ func Test_IAMAuthPolicyManager_DeleteSvc_Owned(t *testing.T) {
 	status, err := mgr.Delete(ctx, model.IAMAuthPolicy{
 		Type:       model.ServiceType,
 		ResourceId: "svc-5678",
+		Namespace:  "ns-1",
 	})
 	assert.NoError(t, err)
 	assert.Equal(t, "svc-5678", status.ResourceId)
@@ -469,4 +476,59 @@ func Test_IAMAuthPolicyManager_Delete_UnknownType(t *testing.T) {
 
 	_, err := mgr.Delete(ctx, model.IAMAuthPolicy{Type: "bogus"})
 	assert.Error(t, err)
+}
+
+func Test_IAMAuthPolicyManager_Svc_RouteNamespace(t *testing.T) {
+	const svcArn = "arn:aws:vpc-lattice:region:account-id:service/svc-5678"
+	ownedTags := func(routeNamespace string) map[string]string {
+		tags := map[string]string{"application-networking.k8s.aws/ManagedBy": "account-id/cluster/vpc-id"}
+		if routeNamespace != "" {
+			tags["application-networking.k8s.aws/RouteNamespace"] = routeNamespace
+		}
+		return tags
+	}
+	tests := []struct {
+		name           string
+		routeNamespace string
+		wantConflict   bool
+	}{
+		{name: "route in another namespace", routeNamespace: "victim", wantConflict: true},
+		{name: "no route tags", routeNamespace: ""},
+	}
+	for _, tt := range tests {
+		t.Run("put "+tt.name, func(t *testing.T) {
+			c := gomock.NewController(t)
+			ctx := context.TODO()
+			mockLattice := mocks.NewMockLattice(c)
+			mgr := NewIAMAuthPolicyManager(pkg_aws.NewDefaultCloud(mockLattice, TestCloudConfig))
+			mockLattice.EXPECT().FindService(ctx, "svc-name").Return(
+				&types.ServiceSummary{Arn: aws.String(svcArn), Id: aws.String("svc-5678")}, nil)
+			mockLattice.EXPECT().ListTagsForResource(ctx, gomock.Any()).Return(
+				&vpclattice.ListTagsForResourceOutput{Tags: ownedTags(tt.routeNamespace)}, nil)
+			// GetAuthPolicy, PutAuthPolicy and UpdateService must not be called.
+
+			_, err := mgr.Put(ctx, model.IAMAuthPolicy{
+				Type: model.ServiceType, Name: "svc-name", Policy: testPolicyDoc, Namespace: "tenant"})
+			assert.Error(t, err)
+			// A missing route tag is retried until the route controller adds it.
+			assert.Equal(t, tt.wantConflict, mocks.IsConflictError(err), "err: %v", err)
+			assert.NotContains(t, err.Error(), "victim")
+		})
+		t.Run("delete "+tt.name, func(t *testing.T) {
+			c := gomock.NewController(t)
+			ctx := context.TODO()
+			mockLattice := mocks.NewMockLattice(c)
+			mgr := NewIAMAuthPolicyManager(pkg_aws.NewDefaultCloud(mockLattice, TestCloudConfig))
+			mockLattice.EXPECT().GetService(ctx, gomock.Any()).Return(
+				&vpclattice.GetServiceOutput{Arn: aws.String(svcArn), Id: aws.String("svc-5678")}, nil)
+			mockLattice.EXPECT().ListTagsForResource(ctx, gomock.Any()).Return(
+				&vpclattice.ListTagsForResourceOutput{Tags: ownedTags(tt.routeNamespace)}, nil)
+			// UpdateService and DeleteAuthPolicy must not be called.
+
+			_, err := mgr.Delete(ctx, model.IAMAuthPolicy{
+				Type: model.ServiceType, ResourceId: "svc-5678", Namespace: "tenant"})
+			// Skipped, not retried, so a finalizer cannot get stuck.
+			assert.True(t, mocks.IsConflictError(err), "err: %v", err)
+		})
+	}
 }

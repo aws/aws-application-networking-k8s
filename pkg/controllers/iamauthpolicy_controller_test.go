@@ -291,8 +291,8 @@ func Test_IAMAuthPolicy_ForeignOwnedService_Conflicted(t *testing.T) {
 		Build()
 
 	mockLattice := mocks.NewMockLattice(c)
-	mockCloud := pkg_aws.NewMockCloud(c)
-	mockCloud.EXPECT().Lattice().Return(mockLattice).AnyTimes()
+	cloud := pkg_aws.NewDefaultCloud(mockLattice, pkg_aws.CloudConfig{
+		AccountId: "123456789012", ClusterName: "cluster", VpcId: "vpc-1"})
 
 	svcArn := "arn:aws:vpc-lattice:us-west-2:999999999999:service/svc-foreign"
 	mockLattice.EXPECT().FindService(gomock.Any(), gomock.Any()).Return(
@@ -301,7 +301,10 @@ func Test_IAMAuthPolicy_ForeignOwnedService_Conflicted(t *testing.T) {
 			Arn: aws.String(svcArn),
 		}, nil)
 	// Write APIs must not be called once ownership is rejected.
-	mockCloud.EXPECT().IsArnManaged(gomock.Any(), svcArn).Return(false, nil)
+	mockLattice.EXPECT().ListTagsForResource(gomock.Any(), gomock.Any()).Return(
+		&vpclattice.ListTagsForResourceOutput{Tags: map[string]string{
+			pkg_aws.TagManagedBy: "999999999999/other-cluster/vpc-other",
+		}}, nil)
 
 	mockEventRecorder := mock_client.NewMockEventRecorder(c)
 	mockEventRecorder.EXPECT().Event(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).AnyTimes()
@@ -309,9 +312,9 @@ func Test_IAMAuthPolicy_ForeignOwnedService_Conflicted(t *testing.T) {
 	r := &IAMAuthPolicyController{
 		log:           gwlog.FallbackLogger,
 		client:        k8sClient,
-		pm:            deploy.NewIAMAuthPolicyManager(mockCloud),
+		pm:            deploy.NewIAMAuthPolicyManager(cloud),
 		ph:            policy.NewIAMAuthPolicyHandler(gwlog.FallbackLogger, k8sClient),
-		cloud:         mockCloud,
+		cloud:         cloud,
 		eventRecorder: mockEventRecorder,
 	}
 
@@ -838,6 +841,13 @@ func newIAPTestEnv(t *testing.T) *iapTestEnv {
 	env.lattice.EXPECT().FindService(gomock.Any(), gomock.Any()).
 		Return(&latticetypes.ServiceSummary{Id: aws.String(iapTestSvcId), Arn: aws.String(svcArn)}, nil).AnyTimes()
 	cloud.EXPECT().IsArnManaged(gomock.Any(), svcArn).Return(true, nil).AnyTimes()
+	env.lattice.EXPECT().ListTagsForResource(gomock.Any(), gomock.Any()).Return(
+		&vpclattice.ListTagsForResourceOutput{Tags: map[string]string{
+			pkg_aws.TagManagedBy:       "owner",
+			model.K8SRouteNamespaceKey: "ns",
+		}}, nil).AnyTimes()
+	cloud.EXPECT().GetManagedByFromTags(gomock.Any()).Return("owner").AnyTimes()
+	cloud.EXPECT().DefaultTags().Return(map[string]string{pkg_aws.TagManagedBy: "owner"}).AnyTimes()
 	// No active auth policy yet, so the manager does not skip the put as in sync.
 	env.lattice.EXPECT().GetAuthPolicy(gomock.Any(), gomock.Any()).
 		Return(&vpclattice.GetAuthPolicyOutput{}, nil).AnyTimes()

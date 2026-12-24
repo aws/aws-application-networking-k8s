@@ -92,9 +92,12 @@ The spec of the AccessLogPolicy is valid and has been accepted for reconciliatio
 
 #### Conflicted
 
-The target already has an AccessLogPolicy for the same destination type
+Either of the following:
+- The target already has an AccessLogPolicy for the same destination type
 (i.e. a target can have 1 AccessLogPolicy for an S3 Bucket, 1 for a CloudWatch Log Group,
 and 1 for a Firehose Delivery Stream at a time).
+- The target route's `service-name-override` annotation names a VPC Lattice Service that this controller
+did not create for a route in the AccessLogPolicy's namespace.
 
 #### Invalid
 
@@ -121,3 +124,19 @@ When creation of an AccessLogPolicy fails, no annotation is added to the AccessL
 
 When modification or deletion of an AccessLogPolicy fails, the previous value of the annotation is left unchanged because the
 corresponding Access Log Subscription is also left unchanged.
+
+The controller only updates or deletes the Access Log Subscription in the annotation if it created that subscription
+for this AccessLogPolicy. Otherwise it creates a new one and leaves the recorded subscription unchanged.
+
+For an AccessLogPolicy targeting a `Gateway`, the subscription is attached to the Gateway's VPC Lattice Service
+Network. As with other Service Network operations, the controller does not restrict this by namespace, so permission
+to create a Gateway should be limited to trusted operators.
+
+A subscription is owned by the cluster and AccessLogPolicy that created it (identified by tags the controller sets).
+If a VPC Lattice Service is taken over by another cluster, that cluster's AccessLogPolicy creates its own
+subscription rather than reusing the previous cluster's. An AccessLogPolicy does not move with a service takeover.
+Because a service allows only one subscription per destination type, and the controller reuses only a subscription
+tagged with its own cluster and policy, re-creating the policy in the new cluster is not enough on its own: first
+delete the old cluster's AccessLogPolicy so its subscription is removed, then create the policy in the new cluster
+once the takeover has completed. Creating it while the old subscription still exists leaves it `Conflicted`, and with
+drift-detection resync disabled (the default) it will not retry on its own.

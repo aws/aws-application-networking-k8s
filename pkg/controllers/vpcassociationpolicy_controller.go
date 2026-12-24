@@ -9,13 +9,16 @@ import (
 	vpclatticetypes "github.com/aws/aws-sdk-go-v2/service/vpclattice/types"
 	"github.com/aws/smithy-go"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/record"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 	gwv1 "sigs.k8s.io/gateway-api/apis/v1"
@@ -143,6 +146,9 @@ func (c *vpcAssociationPolicyReconciler) reconcile(ctx context.Context, req ctrl
 }
 
 func (c *vpcAssociationPolicyReconciler) upsert(ctx context.Context, k8sPolicy *anv1alpha1.VpcAssociationPolicy) error {
+	if rejected, err := c.rejectCrossNamespaceTarget(ctx, k8sPolicy); rejected || err != nil {
+		return err
+	}
 	reason, err := c.ph.ValidateAndUpdateCondition(ctx, k8sPolicy)
 	if err != nil {
 		return err
@@ -150,11 +156,20 @@ func (c *vpcAssociationPolicyReconciler) upsert(ctx context.Context, k8sPolicy *
 	if reason != policy.ReasonAccepted {
 		return c.setNotAccepted(ctx, k8sPolicy, reason)
 	}
+	snName := string(k8sPolicy.Spec.TargetRef.Name)
+	controlled, err := c.hasControlledGateway(ctx, k8sPolicy.Namespace, snName)
+	if err != nil {
+		return err
+	}
+	if !controlled {
+		return c.setProgrammed(ctx, k8sPolicy, metav1.ConditionFalse, anv1alpha1.VpcAssociationPolicyReasonNotAccepted,
+			fmt.Sprintf("No VPC association is managed because no Gateway managed by this controller in namespace %s maps to service network %s",
+				k8sPolicy.Namespace, snName), "")
+	}
 	if err := c.finalizerManager.AddFinalizers(ctx, k8sPolicy, finalizer); err != nil {
 		return err
 	}
 
-	snName := string(k8sPolicy.Spec.TargetRef.Name)
 	req := deploy.VpcAssociationRequest{
 		SecurityGroupIds: utils.SliceMap(k8sPolicy.Spec.SecurityGroupIds, func(sg anv1alpha1.SecurityGroupId) string { return string(sg) }),
 		AdditionalTags:   k8s.GetAdditionalTagsFromAnnotations(ctx, k8sPolicy),
@@ -187,6 +202,9 @@ func (c *vpcAssociationPolicyReconciler) upsert(ctx context.Context, k8sPolicy *
 
 // disassociate handles spec.associateWithVpc=false.
 func (c *vpcAssociationPolicyReconciler) disassociate(ctx context.Context, k8sPolicy *anv1alpha1.VpcAssociationPolicy) error {
+	if rejected, err := c.rejectCrossNamespaceTarget(ctx, k8sPolicy); rejected || err != nil {
+		return err
+	}
 	reason, err := c.ph.ValidateAndUpdateCondition(ctx, k8sPolicy)
 	if err != nil {
 		return err
@@ -196,21 +214,76 @@ func (c *vpcAssociationPolicyReconciler) disassociate(ctx context.Context, k8sPo
 		return c.setNotAccepted(ctx, k8sPolicy, reason)
 	}
 	snName := string(k8sPolicy.Spec.TargetRef.Name)
-	if err := c.deleteVpcAssociation(ctx, snName); err != nil {
-		return c.setProgrammedFromError(ctx, k8sPolicy, err, "Waiting for the VPC association to be deleted")
+	controlled, err := c.hasControlledGateway(ctx, k8sPolicy.Namespace, snName)
+	if err != nil {
+		return err
+	}
+	if controlled {
+		if err := c.deleteVpcAssociation(ctx, snName); err != nil {
+			return c.setProgrammedFromError(ctx, k8sPolicy, err, "Waiting for the VPC association to be deleted")
+		}
 	}
 	if err := c.finalizerManager.RemoveFinalizers(ctx, k8sPolicy, finalizer); err != nil {
 		return err
+	}
+	if !controlled {
+		return c.setProgrammed(ctx, k8sPolicy, metav1.ConditionTrue, anv1alpha1.VpcAssociationPolicyReasonProgrammed,
+			fmt.Sprintf("Skipped removing the VPC association for service network %s: no Gateway managed by this controller "+
+				"in namespace %s maps to it. If an association exists it is left in place.", snName, k8sPolicy.Namespace),
+			k8s.VpcAssociationPolicyEventReasonSkippedCleanup)
 	}
 	return c.setProgrammed(ctx, k8sPolicy, metav1.ConditionTrue, anv1alpha1.VpcAssociationPolicyReasonProgrammed,
 		fmt.Sprintf("No VPC association is managed because spec.associateWithVpc is false (service network %s)", snName), "")
 }
 
 func (c *vpcAssociationPolicyReconciler) delete(ctx context.Context, k8sPolicy *anv1alpha1.VpcAssociationPolicy) error {
-	if err := c.deleteVpcAssociation(ctx, string(k8sPolicy.Spec.TargetRef.Name)); err != nil {
+	snName := string(k8sPolicy.Spec.TargetRef.Name)
+	controlled, err := c.hasControlledGateway(ctx, k8sPolicy.Namespace, snName)
+	if err != nil {
 		return err
 	}
+	if controlled {
+		if err := c.deleteVpcAssociation(ctx, snName); err != nil {
+			return err
+		}
+	} else {
+		c.eventRecorder.Event(k8sPolicy, corev1.EventTypeWarning, k8s.VpcAssociationPolicyEventReasonSkippedCleanup,
+			fmt.Sprintf("Skipped removing the VPC association for service network %s: no Gateway managed by this controller "+
+				"in namespace %s maps to it. If an association exists it is left in place.", snName, k8sPolicy.Namespace))
+	}
 	return c.finalizerManager.RemoveFinalizers(ctx, k8sPolicy, finalizer)
+}
+
+// vpcAssociationPolicyNeedsGateway reports whether the policy may still need the Gateway to exist to
+// clean up its VPC association, so the Gateway's deletion waits for it. It requires the policy to still
+// hold the finalizer and to target this Gateway, mirroring iamAuthPolicyNeedsGateway.
+func vpcAssociationPolicyNeedsGateway(p *anv1alpha1.VpcAssociationPolicy, gwName string) bool {
+	tr := p.Spec.TargetRef
+	return controllerutil.ContainsFinalizer(p, finalizer) && tr != nil &&
+		policy.TargetRefGroupKind(tr) == policy.ObjToGroupKind(&gwv1.Gateway{}) &&
+		string(tr.Name) == gwName
+}
+
+func (c *vpcAssociationPolicyReconciler) rejectCrossNamespaceTarget(ctx context.Context, k8sPolicy *anv1alpha1.VpcAssociationPolicy) (bool, error) {
+	tr := k8sPolicy.Spec.TargetRef
+	if tr == nil || tr.Namespace == nil || string(*tr.Namespace) == k8sPolicy.Namespace {
+		return false, nil
+	}
+	msg := fmt.Sprintf("targetRef namespace %q must match the VpcAssociationPolicy namespace %q", *tr.Namespace, k8sPolicy.Namespace)
+	return true, c.ph.UpdateAcceptedCondition(ctx, k8sPolicy, policy.ReasonInvalid, msg)
+}
+
+// hasControlledGateway reports whether a Gateway named snName in namespace is managed by this controller.
+func (c *vpcAssociationPolicyReconciler) hasControlledGateway(ctx context.Context, namespace, snName string) (bool, error) {
+	gw := &gwv1.Gateway{}
+	err := c.client.Get(ctx, types.NamespacedName{Namespace: namespace, Name: snName}, gw)
+	if apierrors.IsNotFound(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return k8s.IsControlledByLatticeGatewayController(ctx, c.client, gw)
 }
 
 // deleteVpcAssociation deletes the association; one that is already gone is not an error.

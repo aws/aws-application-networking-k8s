@@ -11,6 +11,7 @@ type IAMAuthPolicy struct {
 	Name       string
 	ResourceId string
 	Policy     string
+	Namespace  string
 }
 
 type IAMAuthPolicyStatus struct {
@@ -29,9 +30,10 @@ func NewIAMAuthPolicy(k8sPolicy *anv1alpha1.IAMAuthPolicy, name string) IAMAuthP
 		}
 	case "HTTPRoute", "GRPCRoute":
 		return IAMAuthPolicy{
-			Type:   ServiceType,
-			Name:   name,
-			Policy: policy,
+			Type:      ServiceType,
+			Name:      name,
+			Policy:    policy,
+			Namespace: k8sPolicy.Namespace,
 		}
 	default:
 		panic(fmt.Sprintf("unexpected targetRef, Kind=%s", kind))

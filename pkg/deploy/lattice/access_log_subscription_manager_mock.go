@@ -57,17 +57,17 @@ func (mr *MockAccessLogSubscriptionManagerMockRecorder) Create(ctx, accessLogSub
 }
 
 // Delete mocks base method.
-func (m *MockAccessLogSubscriptionManager) Delete(ctx context.Context, accessLogSubscriptionArn string) error {
+func (m *MockAccessLogSubscriptionManager) Delete(ctx context.Context, accessLogSubscription *lattice.AccessLogSubscription) error {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "Delete", ctx, accessLogSubscriptionArn)
+	ret := m.ctrl.Call(m, "Delete", ctx, accessLogSubscription)
 	ret0, _ := ret[0].(error)
 	return ret0
 }
 
 // Delete indicates an expected call of Delete.
-func (mr *MockAccessLogSubscriptionManagerMockRecorder) Delete(ctx, accessLogSubscriptionArn any) *gomock.Call {
+func (mr *MockAccessLogSubscriptionManagerMockRecorder) Delete(ctx, accessLogSubscription any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Delete", reflect.TypeOf((*MockAccessLogSubscriptionManager)(nil).Delete), ctx, accessLogSubscriptionArn)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Delete", reflect.TypeOf((*MockAccessLogSubscriptionManager)(nil).Delete), ctx, accessLogSubscription)
 }
 
 // Update mocks base method.

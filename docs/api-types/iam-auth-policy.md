@@ -18,6 +18,18 @@ VPC Lattice Service Network.
 - Attaching a policy to an HTTPRoute or GRPCRoute results in an AuthPolicy being applied to
 the Route's associated VPC Lattice Service.
 
+### Restrictions
+
+- The IAMAuthPolicy must be in the same namespace as its target. A policy whose `targetRef.namespace`
+differs from its own namespace is marked `Invalid`.
+- A policy targeting an HTTPRoute or GRPCRoute is only applied to a VPC Lattice Service that this
+controller created for a route in the policy's namespace. If the route's `service-name-override`
+annotation names a Service that belongs to a route in another namespace, the policy is marked `Conflicted`.
+- A policy targeting a Gateway is applied to the VPC Lattice Service Network with the Gateway's name
+(or the default Service Network in override mode). Anyone who can create a Gateway and an IAMAuthPolicy
+in any namespace can set that Service Network's auth policy, so only grant Gateway create permission
+to trusted operators.
+
 **Note:** IAMAuthPolicy can only do authorization for traffic that travels through Gateways, HTTPRoutes, and GRPCRoutes.
 The authorization will not take effect if the client directly sends traffic to the k8s service DNS.
 
@@ -95,11 +107,11 @@ apiVersion: application-networking.k8s.aws/v1alpha1
 kind: IAMAuthPolicy
 metadata:
     name: test-iam-auth-policy
+    namespace: examplens
 spec:
     targetRef:
         group: "gateway.networking.k8s.io"
         kind: HTTPRoute
-        namespace: examplens
         name: my-route
     policy: |
         {
