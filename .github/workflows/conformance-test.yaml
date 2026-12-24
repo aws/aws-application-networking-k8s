@@ -63,22 +63,23 @@ jobs:
       INPUT_VERSION: ${{ inputs.version }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Setup Go
-        uses: actions/setup-go@v7
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: false
 
       - name: Setup AWS credentials
-        uses: aws-actions/configure-aws-credentials@v6
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with:
           role-to-assume: ${{ secrets.INTEGRATION_TEST_IAM_ROLE }}
           role-duration-seconds: 14400
           aws-region: ${{ secrets.AWS_DEFAULT_REGION }}
+          mask-aws-account-id: true
 
       - name: Log in to a private registry
         if: ${{ !startsWith(env.CHART_REGISTRY, 'public.ecr.aws/') }}
@@ -199,7 +200,7 @@ jobs:
 
       - name: Upload report
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: conformance
           path: conformance-report.yaml
