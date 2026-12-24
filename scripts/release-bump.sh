@@ -56,7 +56,7 @@ fi
 mv deploy.yaml "files/controller-installation/deploy-$RELEASE_VERSION.yaml"
 
 # Keep the deploy files of the 5 newest releases, as github-release.sh did.
-ls files/controller-installation/deploy-v*.yaml | sort -V | head -n -5 | while read -r f; do
+ls files/controller-installation/deploy-v*.yaml | sort -V | awk '{f[NR] = $0} END {for (i = 1; i <= NR - 5; i++) print f[i]}' | while read -r f; do
   echo "Removing $f"
   git rm -q -f "$f"
 done
