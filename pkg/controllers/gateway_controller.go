@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	anv1alpha1 "github.com/aws/aws-application-networking-k8s/pkg/apis/applicationnetworking/v1alpha1"
 	"github.com/aws/aws-application-networking-k8s/pkg/aws/services"
@@ -55,6 +56,10 @@ const (
 	gatewayFinalizer = "gateway.k8s.aws/resources"
 	defaultNamespace = "default"
 )
+
+// gatewayServiceNetworkRequeueAfter is how often a Gateway is checked again
+// while its VPC Lattice service network can't be resolved.
+const gatewayServiceNetworkRequeueAfter = time.Minute
 
 type gatewayReconciler struct {
 	log              gwlog.Logger
@@ -263,13 +268,15 @@ func (r *gatewayReconciler) reconcileUpsert(ctx context.Context, gw *gwv1.Gatewa
 			if err = r.updateGatewayProgrammedStatus(ctx, gw, gwv1.GatewayReasonPending, "VPC Lattice Service Network not found"); err != nil {
 				return lattice_runtime.NewRetryError()
 			}
-			return nil
+			// The service network is created outside Kubernetes, so no event
+			// will reconcile this Gateway once it exists. Check again later.
+			return lattice_runtime.NewRequeueNeededAfter("VPC Lattice Service Network not found", gatewayServiceNetworkRequeueAfter)
 		}
 		if errors.Is(err, services.ErrNameConflict) {
 			if err = r.updateGatewayProgrammedStatus(ctx, gw, gwv1.GatewayReasonInvalid, "Found multiple VPC Lattice Service Networks matching Gateway name. Either ensure only one Service Network has a matching name, or use the Service Network's id as the Gateway name."); err != nil {
 				return lattice_runtime.NewRetryError()
 			}
-			return nil
+			return lattice_runtime.NewRequeueNeededAfter("multiple VPC Lattice Service Networks match the Gateway name", gatewayServiceNetworkRequeueAfter)
 		}
 		return err
 	}
