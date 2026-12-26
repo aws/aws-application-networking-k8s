@@ -241,6 +241,11 @@ func (r *routeReconciler) reconcileDelete(ctx context.Context, req ctrl.Request,
 	r.eventRecorder.Event(route.K8sObject(), corev1.EventTypeNormal,
 		k8s.RouteEventReasonReconcile, "Deleting Reconcile")
 
+	// Drop the route's address from the Gateway status before the Lattice delete, which can retry for a while.
+	if err := updateRouteListenerStatus(ctx, r.client, route); err != nil {
+		r.log.Infof(ctx, "Could not refresh gateway status before deleting route %s: %v", route.Name(), err)
+	}
+
 	if _, err := r.buildAndDeployModel(ctx, route); err != nil {
 		if k8s.IsInvalidServiceNameOverrideError(err) {
 			r.log.Infof(ctx, "Route %s deletion proceeding, no VPC Lattice resources created due to error: %v", route.Name(), err)
